@@ -26,6 +26,64 @@ enum BridgeError: LocalizedError {
 }
 
 enum Bridge {
+    typealias OutputHandler = @MainActor @Sendable (String) -> Void
+
+    static func diskProgress(_ output: String) -> Double? {
+        for line in output.split(whereSeparator: \.isNewline).reversed() {
+            guard let percent = line.lastIndex(of: "%"),
+                  let colon = line.firstIndex(of: ":"), colon < percent,
+                  let track = Int(line[..<colon].trimmingCharacters(in: .whitespaces)),
+                  (1...35).contains(track) else { continue }
+            let digits = line[..<percent].reversed().prefix { $0.isASCII && $0.isNumber }
+            if let value = Int(String(digits.reversed())), (0...100).contains(value) {
+                return Double(value) / 100
+            }
+        }
+        return nil
+    }
+
+    static func formatProgress(_ output: String) -> Double? {
+        let tracks = output.split(whereSeparator: \.isNewline)
+            .filter { $0.allSatisfy { $0 == "#" } }.map(\.count).max() ?? 0
+        return tracks == 0 ? nil : min(Double(tracks) / 35, 1)
+    }
+
+    static func driveCommandSucceeded(_ result: CommandResult) -> Bool {
+        guard result.status == 0 else { return false }
+        for line in result.output.split(whereSeparator: \.isNewline).reversed() {
+            let status: Substring
+            if line.hasPrefix("[Info] ") {
+                status = line.dropFirst(7)
+            } else if line.hasPrefix("[Warning] ") {
+                status = line.dropFirst(10)
+            } else {
+                status = line
+            }
+            let fields = status.split(separator: ",", omittingEmptySubsequences: false)
+            guard fields.count == 4, let code = Int(fields[0].trimmingCharacters(in: .whitespaces)),
+                  Int(fields[2].trimmingCharacters(in: .whitespaces)) != nil,
+                  Int(fields[3].trimmingCharacters(in: .whitespaces)) != nil else { continue }
+            return code == 0
+        }
+        return false
+    }
+
+    static func copyFile(_ file: D64.PreparedFile, adapter: String, drive: Int) async throws -> CommandResult {
+        let manager = FileManager.default
+        let scratch = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: scratch, withIntermediateDirectories: false,
+                                    attributes: [.posixPermissions: 0o700])
+        defer { try? manager.removeItem(at: scratch) }
+        let source = scratch.appendingPathComponent("payload")
+        try file.data.write(to: source)
+        return try await run(
+            adapter: adapter,
+            arguments: ["--write", "--raw", "--no-progress", "--output=\(file.name)",
+                        "--file-type=\(file.kind.label.prefix(1))", String(drive), source.path],
+            tool: "cbmcopy", timeout: 300
+        )
+    }
+
     static func drives(_ output: String) -> [Drive] {
         var seen = Set<Int>()
         return output.split(whereSeparator: \.isNewline).compactMap { line in
@@ -40,14 +98,14 @@ enum Bridge {
     }
 
     static func run(adapter: String, arguments: [String], tool: String = "cbmctrl",
-                    timeout: TimeInterval = 30) async throws -> CommandResult {
+                    timeout: TimeInterval = 30, onOutput: OutputHandler? = nil) async throws -> CommandResult {
         let command = ["--adapter=\(adapter)"] + arguments
         if let resources = Bundle.main.resourceURL {
             let executable = resources.appendingPathComponent("bin/" + tool)
             if FileManager.default.isExecutableFile(atPath: executable.path) {
                 return try await run(
                     executable: executable, arguments: command,
-                    timeout: timeout, bundledResources: resources
+                    timeout: timeout, bundledResources: resources, onOutput: onOutput
                 )
             }
         }
@@ -55,7 +113,7 @@ enum Bridge {
         guard let path = candidates.first(where: FileManager.default.isExecutableFile(atPath:)) else {
             throw BridgeError.engineMissing
         }
-        return try await run(executable: URL(fileURLWithPath: path), arguments: command, timeout: timeout)
+        return try await run(executable: URL(fileURLWithPath: path), arguments: command, timeout: timeout, onOutput: onOutput)
     }
 
     static func fullDiskCopied(_ result: CommandResult) -> Bool {
@@ -65,7 +123,8 @@ enum Bridge {
         }
     }
 
-    static func transfer(adapter: String, drive: Int, imageToWrite: Data? = nil) async throws -> (CommandResult, Data?) {
+    static func transfer(adapter: String, drive: Int, imageToWrite: Data? = nil,
+                         onOutput: OutputHandler? = nil) async throws -> (CommandResult, Data?) {
         let manager = FileManager.default
         let scratch = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try manager.createDirectory(at: scratch, withIntermediateDirectories: false,
@@ -79,7 +138,7 @@ enum Bridge {
         } else {
             arguments += ["--error-map=always", String(drive), image.path]
         }
-        let result = try await run(adapter: adapter, arguments: arguments, tool: "d64copy", timeout: 300)
+        let result = try await run(adapter: adapter, arguments: arguments, tool: "d64copy", timeout: 300, onOutput: onOutput)
         try Task.checkCancellation()
         guard fullDiskCopied(result), imageToWrite == nil else { return (result, nil) }
         let readback = try D64.imageForWriting(at: image)
@@ -102,7 +161,7 @@ enum Bridge {
     }
 
     static func run(executable: URL, arguments: [String], timeout: TimeInterval,
-                    bundledResources: URL? = nil) async throws -> CommandResult {
+                    bundledResources: URL? = nil, onOutput: OutputHandler? = nil) async throws -> CommandResult {
         let worker = Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
             let manager = FileManager.default
@@ -133,13 +192,18 @@ enum Bridge {
             try process.run()
             let deadline = ProcessInfo.processInfo.systemUptime + timeout
 
+            var lastOutputCount = 0
             do {
                 while process.isRunning {
                     try Task.checkCancellation()
                     guard ProcessInfo.processInfo.systemUptime < deadline else {
                         throw BridgeError.timedOut(timeout)
                     }
-                    try await Task.sleep(nanoseconds: 50_000_000)
+                    if let onOutput, let data = try? Data(contentsOf: outputURL), data.count > lastOutputCount {
+                        lastOutputCount = data.count
+                        await onOutput(String(decoding: data, as: UTF8.self))
+                    }
+                    try await Task.sleep(nanoseconds: 100_000_000)
                 }
                 try Task.checkCancellation()
             } catch {

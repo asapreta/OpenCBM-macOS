@@ -54,8 +54,9 @@ jobs:
           mkdir -p "build/Relocation test"
           ditto build/OpenCBM.app "build/Relocation test/OpenCBM.app"
           resources="build/Relocation test/OpenCBM.app/Contents/Resources"
-          "$resources/bin/cbmctrl" --help
-          "$resources/bin/d64copy" --help
+          for tool in cbmctrl d64copy cbmcopy cbmformat; do
+            "$resources/bin/$tool" --help
+          done
           python3 - "$resources/lib" <<'PY'
           import ctypes
           import pathlib

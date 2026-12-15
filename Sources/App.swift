@@ -15,7 +15,11 @@ struct MainView: View {
     @State private var adapter = "xum1541"
     @State private var drives: [Drive] = []
     @State private var selected = 8
-    @State private var busy = false
+    @State private var operationTitle: String?
+    @State private var operationProgress: Double?
+    @State private var dropTargeted = false
+    @State private var showsFormat = false
+    private var busy: Bool { operationTitle != nil }
     @State private var failed = false
     @State private var operation: Task<Void, Never>?
     @State private var confirmsReset = false
@@ -61,23 +65,25 @@ struct MainView: View {
                 Spacer(); Picker("Theme", selection: $appearance) { ForEach(["System", "Light", "Dark", "1541 Classic"], id: \.self) { Text($0) } }.frame(width: 210)
             }.disabled(busy)
             diskToolbar
-            if busy {
+            if let operationTitle {
                 HStack {
-                    ProgressView().controlSize(.small)
-                    Text("Working…")
-                    Spacer()
+                    Text(operationTitle)
+                    if let operationProgress {
+                        ProgressView(value: operationProgress).progressViewStyle(.linear)
+                        Text(operationProgress, format: .percent.precision(.fractionLength(0)))
+                            .monospacedDigit()
+                    } else {
+                        ProgressView().progressViewStyle(.linear)
+                    }
                     Button("Cancel") { operation?.cancel() }
                 }
             }
             HSplitView {
                 macFiles.frame(minWidth: 300)
-                VStack(alignment: .leading) {
-                    Label("Commodore directory", systemImage: "externaldrive")
-                    ScrollView { Text(directory).font(.system(.body, design: .monospaced)).frame(maxWidth: .infinity, alignment: .leading).padding(12).foregroundColor(classic ? Color(red: 0.75, green: 0.69, blue: 0.98) : .primary).textSelection(.enabled) }.background(classic ? Color(red: 0.24, green: 0.21, blue: 0.51) : Color(nsColor: .textBackgroundColor)).cornerRadius(6)
-                }.frame(minWidth: 300)
+                commodoreFiles.frame(minWidth: 300)
             }
             GroupBox("Operation log") { ScrollView { Text(log).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(height: 85) }
-            HStack { Circle().fill(failed ? Color.red : (drives.isEmpty ? Color.gray : Color.green)).frame(width: 9, height: 9); Text(busy ? "Working…" : (failed ? "Operation failed" : (drives.isEmpty ? "No drive detected" : "Drive detected"))); Spacer(); Text("0.2 development").foregroundStyle(.secondary) }.font(.caption)
+            HStack { Circle().fill(failed ? Color.red : (drives.isEmpty ? Color.gray : Color.green)).frame(width: 9, height: 9); Text(failed ? "Operation failed" : (drives.isEmpty ? "No drive detected" : "Drive detected")); Spacer(); Text("0.2.1 development").foregroundStyle(.secondary) }.font(.caption)
         }
         .padding(18)
         .background(classic ? beige : Color(nsColor: .windowBackgroundColor))
@@ -87,10 +93,21 @@ struct MainView: View {
             get: { composer != nil },
             set: { if !$0 { composer = nil } }
         )) {
-            D64Composer(initialFiles: composer ?? [], startingFolder: folder) { saved in
+            D64Composer(
+                initialFiles: composer ?? [], startingFolder: folder,
+                drive: d64Drive?.id, didRequestCopy: copyFilesToDisk
+            ) { saved in
                 log = "Created \(saved.lastPathComponent)."
                 if saved.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL {
                     openFolder(folder)
+                }
+            }
+        }
+        .sheet(isPresented: $showsFormat) {
+            if let drive = d64Drive {
+                FormatDiskSheet(drive: drive.id) { name, id in
+                    showsFormat = false
+                    formatDisk(drive: drive.id, name: name, id: id)
                 }
             }
         }
@@ -133,9 +150,9 @@ struct MainView: View {
             .disabled(d64Drive == nil)
             .help("Write a 35-track D64 to a compatible drive at address 8–11")
             Menu {
-                Button("Create D64…") {
-                    composer = selectedLocalFiles.map { D64File(url: $0) }
-                }
+                Button("Create D64…") { openComposer(selectedLocalFiles) }
+                Button("Format disk…") { showsFormat = true }
+                    .disabled(d64Drive == nil)
                 Divider()
                 Button("Identify drive") { execute(["identify", String(selected)]) }
                     .disabled(drives.isEmpty)
@@ -172,11 +189,20 @@ struct MainView: View {
     }
 
     private func chooseDiskToWrite() {
-        guard let drive = d64Drive else { return }
+        guard d64Drive != nil else { return }
+        if selectedLocalFiles.count == 1, let url = selectedLocalFiles.first, isD64(url) {
+            prepareDiskWrite(url)
+            return
+        }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [d64Type]
         panel.directoryURL = folder
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        prepareDiskWrite(url)
+    }
+
+    private func prepareDiskWrite(_ url: URL) {
+        guard let drive = d64Drive else { return }
         do {
             let data = try D64.imageForWriting(at: url)
             pendingWrite = DiskWrite(name: url.lastPathComponent, data: data, drive: drive.id, adapter: adapter)
@@ -189,9 +215,13 @@ struct MainView: View {
     private func transferDisk(drive: Int, adapter: String, imageToWrite: Data? = nil, destination: URL? = nil) {
         let writing = imageToWrite != nil
         let warning = writing ? "The floppy may have been partially overwritten." : nil
-        startOperation(failureNote: warning) {
+        startOperation(writing ? "Writing disk…" : "Reading disk…", failureNote: warning) {
             if writing { directory = "Read the directory again after writing." }
-            let (result, data) = try await Bridge.transfer(adapter: adapter, drive: drive, imageToWrite: imageToWrite)
+            let (result, data) = try await Bridge.transfer(
+                adapter: adapter, drive: drive, imageToWrite: imageToWrite
+            ) { output in
+                if let progress = Bridge.diskProgress(output) { updateProgress(progress) }
+            }
             guard Bridge.fullDiskCopied(result) else {
                 failed = true
                 log = "Disk transfer did not copy all 683 blocks.\n" + result.output
@@ -206,8 +236,124 @@ struct MainView: View {
                 }
             } else if writing {
                 log = "Wrote 683 blocks to drive \(drive)."
+                await refreshDiskDirectory(adapter: adapter, drive: drive)
             }
         }
+    }
+
+    private var commodoreFiles: some View {
+        VStack(alignment: .leading) {
+            Label("Commodore directory", systemImage: "externaldrive")
+            ScrollView {
+                Text(directory).font(.system(.body, design: .monospaced))
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                    .foregroundColor(classic ? Color(red: 0.75, green: 0.69, blue: 0.98) : .primary)
+                    .textSelection(.enabled)
+            }
+            .background(classic ? Color(red: 0.24, green: 0.21, blue: 0.51) : Color(nsColor: .textBackgroundColor))
+            .cornerRadius(6)
+            .overlay {
+                if dropTargeted && !busy {
+                    RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 2)
+                        .allowsHitTesting(false)
+                }
+            }
+            .onDrop(of: [UTType.json.identifier], isTargeted: $dropTargeted, perform: acceptDrop)
+            Text("Drag Mac files here to choose what to do with them.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func isD64(_ url: URL) -> Bool {
+        url.pathExtension.lowercased() == "d64"
+    }
+
+    private func openComposer(_ urls: [URL]) {
+        let loose = urls.filter { !isD64($0) }
+        guard urls.isEmpty || !loose.isEmpty else {
+            log = "Select loose files to create a D64. Use Write disk to write an existing image."
+            return
+        }
+        composer = loose.map { D64File(url: $0) }
+    }
+
+    private func acceptDrop(_ providers: [NSItemProvider]) -> Bool {
+        guard !busy, let provider = providers.first else { return false }
+        _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.json.identifier) { data, _ in
+            guard let data, let urls = try? JSONDecoder().decode([URL].self, from: data) else { return }
+            Task { @MainActor in
+                guard !busy, composer == nil, !showsFormat, pendingWrite == nil else { return }
+                let local = files.filter { urls.contains($0) && !isFolder($0) }
+                guard !local.isEmpty else { return }
+                selectedFiles = Set(local)
+                if local.count == 1, let first = local.first, isD64(first) {
+                    if d64Drive == nil {
+                        log = "Detect and select a compatible drive before writing a D64."
+                    } else {
+                        prepareDiskWrite(first)
+                    }
+                } else if local.contains(where: isD64) {
+                    log = "Drag one D64 image or a selection of loose files."
+                } else {
+                    openComposer(local)
+                }
+            }
+        }
+        return true
+    }
+
+    private func copyFilesToDisk(_ files: [D64.PreparedFile]) {
+        guard let drive = d64Drive else { return }
+        let currentAdapter = adapter
+        startOperation("Copying files…", initialProgress: 0,
+                       failureNote: "Files copied before the interruption remain on the floppy.") {
+            directory = "Read the directory again after copying files."
+            for (index, file) in files.enumerated() {
+                try Task.checkCancellation()
+                operationTitle = "Copying \(index + 1) of \(files.count)…"
+                let result = try await Bridge.copyFile(file, adapter: currentAdapter, drive: drive.id)
+                guard Bridge.driveCommandSucceeded(result) else {
+                    failed = true
+                    log = "Copied \(index) of \(files.count) files. \(file.name) failed.\n" + result.output
+                    await refreshDiskDirectory(adapter: currentAdapter, drive: drive.id)
+                    return
+                }
+                updateProgress(Double(index + 1) / Double(files.count))
+                log = "Copied \(index + 1) of \(files.count) files."
+            }
+            await refreshDiskDirectory(adapter: currentAdapter, drive: drive.id)
+        }
+    }
+
+    private func formatDisk(drive: Int, name: String, id: String) {
+        let currentAdapter = adapter
+        startOperation("Formatting disk…", failureNote: "The floppy may have been partially formatted.") {
+            directory = "Read the directory again after formatting."
+            let result = try await Bridge.run(
+                adapter: currentAdapter, arguments: ["--progress", "--verify", "--status", String(drive), "\(name),\(id)"],
+                tool: "cbmformat", timeout: 180
+            ) { output in
+                if let progress = Bridge.formatProgress(output) { updateProgress(progress) }
+            }
+            if Bridge.driveCommandSucceeded(result), Bridge.formatProgress(result.output) == 1 {
+                log = "Formatted 35 tracks on drive \(drive)."
+                await refreshDiskDirectory(adapter: currentAdapter, drive: drive)
+            } else {
+                failed = true
+                log = "Formatting did not complete.\n" + result.output
+            }
+        }
+    }
+
+    private func refreshDiskDirectory(adapter: String, drive: Int) async {
+        if let result = try? await Bridge.run(adapter: adapter, arguments: ["dir", String(drive)]),
+           result.status == 0 {
+            directory = result.output
+        }
+    }
+
+    private func updateProgress(_ value: Double) {
+        operationProgress = max(operationProgress ?? 0, value)
     }
 
     private var parentFolder: URL? {
@@ -252,8 +398,30 @@ struct MainView: View {
                     }
                     .buttonStyle(.plain)
                 } else {
-                    Text(url.lastPathComponent).tag(url)
+                    Label(url.lastPathComponent, systemImage: isD64(url) ? "opticaldisc" : "doc")
+                        .tag(url)
+                        .onDrag {
+                            let urls = selectedFiles.contains(url) ? selectedLocalFiles : [url]
+                            let data = (try? JSONEncoder().encode(urls)) ?? Data()
+                            return NSItemProvider(item: data as NSData, typeIdentifier: UTType.json.identifier)
+                        }
                 }
+            }
+            if !selectedLocalFiles.isEmpty {
+                HStack {
+                    Text("\(selectedLocalFiles.count) selected").font(.caption)
+                    Spacer()
+                    if selectedLocalFiles.count == 1, let image = selectedLocalFiles.first, isD64(image) {
+                        Button("Write D64…") { prepareDiskWrite(image) }.disabled(d64Drive == nil)
+                    } else if !selectedLocalFiles.contains(where: isD64) {
+                        Button(d64Drive == nil ? "Create D64…" : "Use selected files…") {
+                            openComposer(selectedLocalFiles)
+                        }
+                    } else {
+                        Text("Select one D64 or loose files.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(busy)
             }
         }
     }
@@ -282,7 +450,8 @@ struct MainView: View {
 
     private func execute(_ args: [String], detection: Bool = false, listing: Bool = false, reset: Bool = false) {
         let currentAdapter = adapter
-        startOperation {
+        let title = detection ? "Detecting drives…" : (listing ? "Reading directory…" : (reset ? "Resetting bus…" : "Querying drive…"))
+        startOperation(title) {
             if detection {
                 drives = []
                 directory = "No directory loaded."
@@ -309,13 +478,16 @@ struct MainView: View {
         }
     }
 
-    private func startOperation(failureNote: String? = nil, action: @escaping @MainActor () async throws -> Void) {
+    private func startOperation(_ title: String, initialProgress: Double? = nil, failureNote: String? = nil,
+                                action: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }
-        busy = true
+        operationTitle = title
+        operationProgress = initialProgress
         failed = false
         operation = Task { @MainActor in
             defer {
-                busy = false
+                operationTitle = nil
+                operationProgress = nil
                 operation = nil
             }
             do {

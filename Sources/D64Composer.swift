@@ -21,17 +21,22 @@ struct D64Composer: View {
     @State private var selected = Set<D64File.ID>()
     @State private var folder: URL
     @State private var error: String?
+    let drive: Int?
+    let didRequestCopy: ([D64.PreparedFile]) -> Void
     let didSave: (URL) -> Void
 
-    init(initialFiles: [D64File], startingFolder: URL, didSave: @escaping (URL) -> Void) {
+    init(initialFiles: [D64File], startingFolder: URL, drive: Int?,
+         didRequestCopy: @escaping ([D64.PreparedFile]) -> Void, didSave: @escaping (URL) -> Void) {
         _files = State(initialValue: initialFiles)
         _folder = State(initialValue: startingFolder)
+        self.drive = drive
+        self.didRequestCopy = didRequestCopy
         self.didSave = didSave
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Create D64").font(.headline)
+            Text("Selected files").font(.headline)
             TextField("Disk name", text: $diskName)
             List(selection: $selected) {
                 ForEach($files) { $file in
@@ -61,8 +66,10 @@ struct D64Composer: View {
                 .disabled(selected.isEmpty)
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
-                Button("Save D64…", action: save).keyboardShortcut(.defaultAction)
-                    .disabled(files.isEmpty)
+                Button("Create D64…", action: save).disabled(files.isEmpty)
+                if let drive {
+                    Button("Copy to drive \(drive)", action: copy).disabled(files.isEmpty)
+                }
             }
         }
         .padding(20)
@@ -76,11 +83,22 @@ struct D64Composer: View {
         panel.directoryURL = folder
         guard panel.runModal() == .OK else { return }
         var included = Set(files.map { $0.url.standardizedFileURL })
-        for url in panel.urls where included.insert(url.standardizedFileURL).inserted {
+        for url in panel.urls where url.pathExtension.lowercased() != "d64"
+            && included.insert(url.standardizedFileURL).inserted {
             files.append(D64File(url: url))
         }
         if let first = panel.urls.first { folder = first.deletingLastPathComponent() }
         error = nil
+    }
+
+    private func copy() {
+        do {
+            let prepared = try D64.prepare(files)
+            dismiss()
+            didRequestCopy(prepared)
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     private func save() {
@@ -94,5 +112,39 @@ struct D64Composer: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+}
+
+
+struct FormatDiskSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = "NEW DISK"
+    @State private var id = "00"
+    let drive: Int
+    let format: (String, String) -> Void
+
+    private var validID: Bool {
+        id.utf8.count == 2 && id.uppercased().utf8.allSatisfy {
+            (48...57).contains($0) || (65...90).contains($0)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Format floppy in drive \(drive)?").font(.headline)
+            Text("Formatting erases every file on the floppy. The drive will verify each track.")
+            TextField("Disk name", text: $name)
+            TextField("Disk ID (two letters or digits)", text: $id)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Erase and format", role: .destructive) {
+                    format(D64.formatName(name), id.uppercased())
+                }
+                .disabled(!validID)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
     }
 }

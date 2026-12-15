@@ -79,10 +79,41 @@ enum D64 {
         }
     }
 
-    static func create(name: String, files: [D64File]) throws -> Data {
+    struct PreparedFile {
+        let name: String
+        let kind: D64File.Kind
+        let data: Data
+
+        var blocks: Int { max(1, (data.count + 253) / 254) }
+    }
+
+    static func prepare(_ files: [D64File]) throws -> [PreparedFile] {
         guard !files.isEmpty else { throw D64Error.emptySelection }
         guard files.count <= 144 else { throw D64Error.tooManyFiles }
+        var remaining = 664
+        var names = Set<String>()
+        return try files.map { file in
+            try Task.checkCancellation()
+            guard remaining > 0 else { throw D64Error.diskFull }
+            let data = try readFile(file.url, limit: remaining * 254 + 1)
+            if file.kind == .program && data.count < 2 {
+                throw D64Error.invalidPRG(file.url.lastPathComponent)
+            }
+            let sourceName = file.kind == .program && file.url.pathExtension.lowercased() == "prg"
+                ? file.url.deletingPathExtension().lastPathComponent : file.url.lastPathComponent
+            let prepared = PreparedFile(name: uniqueName(sourceName, used: &names), kind: file.kind, data: data)
+            guard prepared.blocks <= remaining else { throw D64Error.diskFull }
+            remaining -= prepared.blocks
+            return prepared
+        }
+    }
 
+    static func formatName(_ name: String) -> String {
+        String(cleanName(name, fallback: "NEW DISK").prefix(16))
+    }
+
+    static func create(name: String, files: [D64File]) throws -> Data {
+        let prepared = try prepare(files)
         var image = [UInt8](repeating: 0, count: imageSize)
         let bamOffset = Sector(track: 18, number: 0).offset
         for track in 1...35 {
@@ -104,7 +135,7 @@ enum D64 {
         image[bamOffset] = 18
         image[bamOffset + 1] = 1
         image[bamOffset + 2] = 0x41
-        image.replaceSubrange((bamOffset + 0x90)..<(bamOffset + 0xA0), with: paddedName(cleanName(name, fallback: "NEW DISK")))
+        image.replaceSubrange((bamOffset + 0x90)..<(bamOffset + 0xA0), with: paddedName(formatName(name)))
         image.replaceSubrange((bamOffset + 0xA0)..<(bamOffset + 0xAB),
                               with: [0xA0, 0xA0, 0x30, 0x30, 0xA0, 0x32, 0x41, 0xA0, 0xA0, 0xA0, 0xA0])
 
@@ -121,18 +152,10 @@ enum D64 {
             (0..<sectorsPerTrack[track]).map { Sector(track: track, number: $0) }
         }
         var nextSector = 0
-        var filenames = Set<String>()
-
-        for (index, file) in files.enumerated() {
+        for (index, file) in prepared.enumerated() {
             try Task.checkCancellation()
-            let remaining = dataSectors.count - nextSector
-            guard remaining > 0 else { throw D64Error.diskFull }
-            let data = try readFile(file.url, limit: remaining * 254 + 1)
-            let blockCount = max(1, (data.count + 253) / 254)
-            guard blockCount <= remaining else { throw D64Error.diskFull }
-            if file.kind == .program && data.count < 2 {
-                throw D64Error.invalidPRG(file.url.lastPathComponent)
-            }
+            let data = file.data
+            let blockCount = file.blocks
 
             let first = dataSectors[nextSector]
             for block in 0..<blockCount {
@@ -155,10 +178,7 @@ enum D64 {
             image[entry] = file.kind.rawValue
             image[entry + 1] = UInt8(first.track)
             image[entry + 2] = UInt8(first.number)
-            let sourceName = file.kind == .program && file.url.pathExtension.lowercased() == "prg"
-                ? file.url.deletingPathExtension().lastPathComponent : file.url.lastPathComponent
-            let name = uniqueName(sourceName, used: &filenames)
-            image.replaceSubrange((entry + 3)..<(entry + 19), with: paddedName(name))
+            image.replaceSubrange((entry + 3)..<(entry + 19), with: paddedName(file.name))
             image[entry + 28] = UInt8(blockCount & 0xFF)
             image[entry + 29] = UInt8(blockCount >> 8)
         }

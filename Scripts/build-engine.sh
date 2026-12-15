@@ -52,7 +52,7 @@ export PKG_CONFIG_PATH="$work/usb-prefix/lib/pkgconfig"
   make -f LINUX/Makefile PREFIX="$work/cbm-prefix" CC="$CC" LDCONFIG= opencbm plugin-xum1541 plugin-xu1541
 )
 
-for tool in cbmctrl d64copy; do
+for tool in cbmctrl d64copy cbmcopy cbmformat; do
   cp "$work/opencbm-src/opencbm/$tool/$tool" "$work/bin/"
 done
 cp -L "$work/opencbm-src/opencbm/lib/libopencbm.dylib" "$work/lib/"
@@ -86,8 +86,9 @@ for file in "$work/bin/"* "$work/lib/"*.dylib; do
 done
 
 if [[ "$target_arch" == "$host_arch" ]]; then
-"$work/bin/cbmctrl" --help
-"$work/bin/d64copy" --help
+for tool in cbmctrl d64copy cbmcopy cbmformat; do
+  "$work/bin/$tool" --help
+done
 python3 - "$work/lib" <<'PY'
 import ctypes
 import pathlib

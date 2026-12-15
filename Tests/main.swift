@@ -114,3 +114,13 @@ func testDiskImages() throws {
 }
 try testDiskImages()
 print("D64 geometry, file bytes, block allocation, duplicate names, capacity and error maps passed")
+
+precondition(Bridge.diskProgress("OpenCBM\r 7: .... 41% 280/683\r") == 0.41)
+precondition(Bridge.diskProgress(" 7: .... 41% 280/683\r 8: ... 5") == 0.41)
+precondition(Bridge.diskProgress("[Info] 100% USB") == nil)
+precondition(Bridge.formatProgress("###\n00, OK,00,00") == 3.0 / 35)
+precondition(Bridge.driveCommandSucceeded(CommandResult(status: 0, output: "[Info] 00, OK,00,00\n")))
+precondition(!Bridge.driveCommandSucceeded(CommandResult(status: 0, output: "35 tracks\n")))
+precondition(!Bridge.driveCommandSucceeded(CommandResult(status: 0, output: "[Info] 00, OK,00,00\n[Warning] 63, FILE EXISTS,00,00\n")))
+precondition(D64.formatName("Árvore,1") == "ARVORE_1")
+print("Disk and format progress and drive status validation passed")

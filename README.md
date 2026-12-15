@@ -10,7 +10,11 @@ Choose the USB adapter, click **Detect**, and select a drive. **Directory** list
 
 **Read disk** copies a standard 35-track floppy to a D64 on the Mac. The destination is saved only after all 683 blocks have been copied. **Write disk** takes a standard 35-track D64 and overwrites the selected floppy after explicit confirmation. Use a formatted, writable disk. Disk transfers require a detected 1541, 1570 or 1571-compatible drive at address 8–11. A cancelled or failed write can leave a partially overwritten disk.
 
-In **Mac files**, use **Up** to open the parent folder. Select loose files and choose **Tools → Create D64…**. The composer can add files from multiple folders, lets you pick PRG, SEQ or USR for each file, and saves a D64 without a connected drive. File bytes are preserved. Names use the Commodore directory's 16-character limit, with unique suffixes when names collide. A standard image can hold up to 144 directory entries and 664 data blocks. The current release supports 35-track D64 images.
+Select files in **Mac files** or drag them to **Commodore directory**. One selected D64 offers **Write D64…** and opens the overwrite confirmation. A selection of loose files opens the file composer. Choose **Create D64…** to save an image on the Mac or **Copy to drive** to add the files directly to the selected floppy. Copying uses the chosen PRG, SEQ or USR type and sends the original bytes. An existing name on the disk is reported by the drive instead of being overwritten.
+
+**Tools → Format disk…** formats and verifies a 35-track disk after an explicit erase confirmation. Use **Up** to open the parent folder in Mac files. The progress bar shows the percentage reported by the engine for disk images, tracks for formatting, and files completed for file copies.
+
+The composer can add files from multiple folders and create a D64 without a connected drive. Commodore filenames are limited to 16 characters and duplicate normalized names receive suffixes. A standard image can hold up to 144 directory entries and 664 data blocks.
 
 ## Build from source
 
