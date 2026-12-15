@@ -25,12 +25,12 @@ if [[ "${BUNDLE_ENGINE:-0}" == 1 ]]; then
   for file in bin/cbmctrl lib/libopencbm.dylib lib/libopencbm-xum1541.dylib \
               lib/libopencbm-xu1541.dylib lib/libusb-1.0.0.dylib; do
     lipo -create "build/engine-arm64/$file" "build/engine-x86_64/$file" -output "$resources/$file"
-    lipo -verify_arch arm64 x86_64 "$resources/$file"
+    lipo "$resources/$file" -verify_arch arm64 x86_64
     codesign --force --sign - "$resources/$file"
   done
   ditto -x -k build/engine-arm64/sources.zip "$resources/EngineSource"
 fi
 
 codesign --force --sign - "$app"
-lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/OpenCBM"
+lipo "$app/Contents/MacOS/OpenCBM" -verify_arch arm64 x86_64
 codesign --verify --deep --strict "$app"
