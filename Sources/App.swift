@@ -16,6 +16,7 @@ struct MainView: View {
     @State private var selected = 8
     @State private var busy = false
     @State private var failed = false
+    @State private var operation: Task<Void, Never>?
     @State private var directory = "No directory loaded."
     @State private var log = "Ready to detect devices."
     @State private var folder = FileManager.default.homeDirectoryForCurrentUser
@@ -32,16 +33,20 @@ struct MainView: View {
             HStack {
                 Picker("Adapter", selection: $adapter) { Text("XUM1541 / ZoomFloppy").tag("xum1541"); Text("XU1541").tag("xu1541") }.onChange(of: adapter) { _ in drives = []; directory = "Detect devices first." }
                 Picker("Drive", selection: $selected) { if drives.isEmpty { Text("No drive").tag(8) }; ForEach(drives) { Text("\($0.id): \($0.name)").tag($0.id) } }
+                    .onChange(of: selected) { _ in directory = "No directory loaded." }
                 Spacer(); Picker("Theme", selection: $appearance) { ForEach(["System", "Light", "Dark", "1541 Classic"], id: \.self) { Text($0) } }.frame(width: 210)
             }.disabled(busy)
             HStack {
-                Button { execute(["detect"], detection: true) } label: { Label("Detect", systemImage: "magnifyingglass") }
-                Button { execute(["identify", String(selected)]) } label: { Label("Identify", systemImage: "info.circle") }.disabled(drives.isEmpty)
-                Button { execute(["dir", String(selected)], listing: true) } label: { Label("Directory", systemImage: "list.bullet") }.disabled(drives.isEmpty)
-                Button { execute(["status", String(selected)]) } label: { Label("Status", systemImage: "checkmark.circle") }.disabled(drives.isEmpty)
+                Button { execute(["detect"], detection: true) } label: { Label("Detect", systemImage: "magnifyingglass") }.disabled(busy)
+                Button { execute(["identify", String(selected)]) } label: { Label("Identify", systemImage: "info.circle") }.disabled(busy || drives.isEmpty)
+                Button { execute(["dir", String(selected)], listing: true) } label: { Label("Directory", systemImage: "list.bullet") }.disabled(busy || drives.isEmpty)
+                Button { execute(["status", String(selected)]) } label: { Label("Status", systemImage: "checkmark.circle") }.disabled(busy || drives.isEmpty)
                 Spacer()
-                if busy { ProgressView().controlSize(.small) }
-            }.disabled(busy)
+                if busy {
+                    ProgressView().controlSize(.small)
+                    Button("Cancel") { operation?.cancel() }
+                }
+            }
             HSplitView {
                 VStack(alignment: .leading) {
                     HStack { Label("Mac files", systemImage: "folder"); Spacer(); Button("Choose folder…") { let p = NSOpenPanel(); p.canChooseDirectories = true; p.canChooseFiles = false; if p.runModal() == .OK, let u = p.url { folder = u; refresh() } } }
@@ -55,25 +60,44 @@ struct MainView: View {
             }
             GroupBox("Operation log") { ScrollView { Text(log).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(height: 85) }
             HStack { Circle().fill(failed ? Color.red : (drives.isEmpty ? Color.gray : Color.green)).frame(width: 9, height: 9); Text(busy ? "Working…" : (failed ? "Operation failed" : (drives.isEmpty ? "No drive detected" : "Drive detected"))); Spacer(); Text("0.1 development").foregroundStyle(.secondary) }.font(.caption)
-        }.padding(18).background(classic ? beige : Color(nsColor: .windowBackgroundColor)).onAppear { refresh() }
+        }.padding(18).background(classic ? beige : Color(nsColor: .windowBackgroundColor)).onAppear { refresh() }.onDisappear { operation?.cancel() }
     }
     func refresh() { files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]))?.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending } ?? [] }
     func execute(_ args: [String], detection: Bool = false, listing: Bool = false) {
         guard !busy else { return }; busy = true; failed = false
         if detection { drives = []; directory = "No directory loaded." }
         let currentAdapter = adapter
-        Task { @MainActor in
-            defer { busy = false }
-            do { let result = try await Bridge.run(adapter: currentAdapter, arguments: args); log = result.output; failed = result.status != 0
-                if result.status == 0 { if detection { drives = Bridge.drives(result.output); selected = drives.first?.id ?? 8 }; if listing { directory = result.output } }
-            } catch { failed = true; log = error.localizedDescription }
+        operation = Task { @MainActor in
+            defer {
+                busy = false
+                operation = nil
+            }
+            do {
+                let result = try await Bridge.run(adapter: currentAdapter, arguments: args)
+                try Task.checkCancellation()
+                failed = result.status != 0
+                log = result.output.isEmpty && failed
+                    ? "OpenCBM exited with status \(result.status)." : result.output
+                guard !failed else { return }
+                if detection {
+                    drives = Bridge.drives(result.output)
+                    selected = drives.first?.id ?? 8
+                    if drives.isEmpty && log.isEmpty { log = "No IEC drives detected." }
+                }
+                if listing { directory = result.output }
+            } catch is CancellationError {
+                log = "Operation cancelled."
+            } catch {
+                failed = true
+                log = error.localizedDescription
+            }
         }
     }
 }
 struct DriveArt: View {
     let connected: Bool; let active: Bool; let failed: Bool
     var body: some View {
-        TimelineView(.animation(minimumInterval: 0.15)) { context in
+        TimelineView(.animation(minimumInterval: 0.05, paused: !active && !failed)) { context in
             GeometryReader { g in
                 let scale = min(g.size.width / 1344, g.size.height / 756)
                 let w = 1344 * scale; let h = 756 * scale

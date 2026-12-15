@@ -1,13 +1,29 @@
-name: macOS Universal development build
-on: [push, workflow_dispatch]
+name: macOS Universal 2
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: macos-15
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: bash Scripts/build.sh
-      - run: ditto -c -k --keepParent build/OpenCBM.app build/OpenCBM.zip
+      - name: Run bridge tests
+        run: |
+          mkdir -p build
+          xcrun swiftc -swift-version 5 Sources/Bridge.swift Tests/main.swift -o build/BridgeTests
+          build/BridgeTests
+      - name: Compile and verify Universal 2
+        run: bash Scripts/build.sh
+      - name: Archive the app
+        run: ditto -c -k --keepParent build/OpenCBM.app build/OpenCBM.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenCBM-development
+          name: OpenCBM-Universal-2
           path: build/OpenCBM.zip
+          if-no-files-found: error
