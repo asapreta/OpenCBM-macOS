@@ -28,6 +28,8 @@ if [[ "${BUNDLE_ENGINE:-0}" == 1 ]]; then
     lipo "$resources/$file" -verify_arch arm64 x86_64
     codesign --force --sign - "$resources/$file"
   done
+  cmp build/engine-arm64/lib/clean-head.bin build/engine-x86_64/lib/clean-head.bin
+  cp build/engine-arm64/lib/clean-head.bin "$resources/"
   ditto -x -k build/engine-arm64/sources.zip "$resources/EngineSource"
 fi
 

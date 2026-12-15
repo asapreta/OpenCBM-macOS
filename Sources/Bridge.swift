@@ -12,11 +12,14 @@ struct CommandResult {
 }
 
 enum BridgeError: LocalizedError {
+    case cleaningUnavailable(String)
     case engineMissing
     case timedOut(TimeInterval)
 
     var errorDescription: String? {
         switch self {
+        case .cleaningUnavailable(let message):
+            return message
         case .engineMissing:
             return "OpenCBM engine missing. Use a build that includes the engine or install it for development."
         case .timedOut(let seconds):
@@ -84,6 +87,55 @@ enum Bridge {
                         "--file-type=\(file.kind.label.prefix(1))", String(drive), source.path],
             tool: "cbmcopy", timeout: 300
         )
+    }
+
+    static func cleanHead(adapter: String, drive: Int, program: URL) async throws {
+        let manager = FileManager.default
+        let scratch = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: scratch, withIntermediateDirectories: false,
+                                    attributes: [.posixPermissions: 0o700])
+        defer { try? manager.removeItem(at: scratch) }
+        let snapshot = scratch.appendingPathComponent("drive-memory")
+        let unit = String(drive)
+
+        func download(_ address: String, count: Int) async throws -> Data {
+            let result = try await run(adapter: adapter, arguments: ["download", unit, address, String(count), snapshot.path])
+            guard result.status == 0 else {
+                throw BridgeError.cleaningUnavailable("Could not read drive memory.\n" + result.output)
+            }
+            return try Data(contentsOf: snapshot)
+        }
+
+        // Check the drive ROM's motor and phase handling before running the 1541 routine.
+        for (address, bytes) in [("0xf982", Data([0xAD, 0x00, 0x1C, 0x09, 0x04])),
+                                 ("0xfa65", Data([0xAE, 0x00, 0x1C, 0xE8, 0x8A, 0x29, 0x03]))] {
+            guard try await download(address, count: bytes.count) == bytes else {
+                throw BridgeError.cleaningUnavailable("This drive ROM does not match the supported 1541 controller.")
+            }
+        }
+        let data = try Data(contentsOf: program)
+        let uploaded = try await run(adapter: adapter, arguments: ["upload", unit, "0x0500", program.path])
+        guard uploaded.status == 0, try await download("0x0500", count: data.count) == data else {
+            throw BridgeError.cleaningUnavailable("Could not verify the cleaning routine in drive RAM.")
+        }
+        let started = try await run(adapter: adapter,
+                                    arguments: ["command", "-e", unit, "M-E", "0", "5"])
+        guard started.status == 0 else {
+            throw BridgeError.cleaningUnavailable("The drive did not accept the cleaning command.\n" + started.output)
+        }
+
+        // The drive restores its original phase and switches the spindle off on its own.
+        // Avoid IEC traffic until the routine has returned, even if the host is faster.
+        try await Task.sleep(nanoseconds: 17_000_000_000)
+        let marker = try await download("0x05ff", count: 1)
+        if marker == Data([0x11]) {
+            throw BridgeError.cleaningUnavailable(
+                "The drive refused to start. Read a directory from a data floppy, wait for the motor to stop, then insert the cleaning disk and retry."
+            )
+        }
+        guard marker == Data([0x42]) else {
+            throw BridgeError.cleaningUnavailable("Could not confirm completion of the cleaning cycle.")
+        }
     }
 
     static func drives(_ output: String) -> [Drive] {

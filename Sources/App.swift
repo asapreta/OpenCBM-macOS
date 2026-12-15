@@ -19,6 +19,9 @@ struct MainView: View {
     @State private var operationProgress: Double?
     @State private var dropTargeted = false
     @State private var showsFormat = false
+    @State private var showsCleaning = false
+    @State private var pendingFiles: [URL]?
+    @State private var canCancel = true
     private var busy: Bool { operationTitle != nil }
     @State private var failed = false
     @State private var operation: Task<Void, Never>?
@@ -75,7 +78,7 @@ struct MainView: View {
                     } else {
                         ProgressView().progressViewStyle(.linear)
                     }
-                    Button("Cancel") { operation?.cancel() }
+                    if canCancel { Button("Cancel") { operation?.cancel() } }
                 }
             }
             HSplitView {
@@ -83,7 +86,7 @@ struct MainView: View {
                 commodoreFiles.frame(minWidth: 300)
             }
             GroupBox("Operation log") { ScrollView { Text(log).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(height: 85) }
-            HStack { Circle().fill(failed ? Color.red : (drives.isEmpty ? Color.gray : Color.green)).frame(width: 9, height: 9); Text(failed ? "Operation failed" : (drives.isEmpty ? "No drive detected" : "Drive detected")); Spacer(); Text("0.2.1 development").foregroundStyle(.secondary) }.font(.caption)
+            HStack { Circle().fill(failed ? Color.red : (drives.isEmpty ? Color.gray : Color.green)).frame(width: 9, height: 9); Text(failed ? "Operation failed" : (drives.isEmpty ? "No drive detected" : "Drive detected")); Spacer(); Text("0.2.2 development").foregroundStyle(.secondary) }.font(.caption)
         }
         .padding(18)
         .background(classic ? beige : Color(nsColor: .windowBackgroundColor))
@@ -110,6 +113,12 @@ struct MainView: View {
                     formatDisk(drive: drive.id, name: name, id: id)
                 }
             }
+        }
+        .alert("Run the head-cleaning cycle?", isPresented: $showsCleaning) {
+            Button("Run cycle") { cleanDriveHead() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Remove the data floppy and insert a cleaning disk. Follow the cleaning kit’s instructions. The spindle will stop automatically.")
         }
         .confirmationDialog("Overwrite the floppy disk?", isPresented: Binding(
             get: { pendingWrite != nil },
@@ -150,7 +159,13 @@ struct MainView: View {
             .disabled(d64Drive == nil)
             .help("Write a 35-track D64 to a compatible drive at address 8–11")
             Menu {
-                Button("Create D64…") { openComposer(selectedLocalFiles) }
+                Button("Use selected files…") { offerFiles(selectedLocalFiles) }
+                    .disabled(selectedLocalFiles.isEmpty || selectedLocalFiles.contains(where: isD64))
+                Button("Review file types…") { openComposer(selectedLocalFiles) }
+                    .disabled(selectedLocalFiles.isEmpty || selectedLocalFiles.contains(where: isD64))
+                Divider()
+                Button("Clean drive head…") { showsCleaning = true }
+                    .disabled(cleaningDrive == nil)
                 Button("Format disk…") { showsFormat = true }
                     .disabled(d64Drive == nil)
                 Divider()
@@ -262,6 +277,52 @@ struct MainView: View {
             Text("Drag Mac files here to choose what to do with them.")
                 .font(.caption).foregroundStyle(.secondary)
         }
+        .confirmationDialog("Use selected files", isPresented: Binding(
+            get: { pendingFiles != nil },
+            set: { if !$0 { pendingFiles = nil } }
+        ), titleVisibility: .visible, presenting: pendingFiles) { urls in
+            Button("Save as D64…") { saveFilesAsD64(urls) }
+            if let drive = d64Drive {
+                Button("Copy to drive \(drive.id)") { copySelectedFiles(urls) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { urls in
+            Text("\(urls.count) selected. Choose where to save them.")
+        }
+    }
+
+    private func offerFiles(_ urls: [URL]) {
+        guard !urls.isEmpty, !urls.contains(where: isD64) else { return }
+        pendingFiles = urls
+    }
+
+    private func saveFilesAsD64(_ urls: [URL]) {
+        let panel = diskSavePanel(name: "disk.d64", folder: folder)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let image = try D64.create(
+                name: url.deletingPathExtension().lastPathComponent,
+                files: urls.map { D64File(url: $0) }
+            )
+            try image.write(to: url, options: .atomic)
+            failed = false
+            log = "Created \(url.lastPathComponent)."
+            if url.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL {
+                openFolder(folder)
+            }
+        } catch {
+            failed = true
+            log = error.localizedDescription
+        }
+    }
+
+    private func copySelectedFiles(_ urls: [URL]) {
+        do {
+            copyFilesToDisk(try D64.prepare(urls.map { D64File(url: $0) }))
+        } catch {
+            failed = true
+            log = error.localizedDescription
+        }
     }
 
     private func isD64(_ url: URL) -> Bool {
@@ -282,7 +343,8 @@ struct MainView: View {
         _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.json.identifier) { data, _ in
             guard let data, let urls = try? JSONDecoder().decode([URL].self, from: data) else { return }
             Task { @MainActor in
-                guard !busy, composer == nil, !showsFormat, pendingWrite == nil else { return }
+                guard !busy, composer == nil, !showsFormat, !showsCleaning,
+                      pendingWrite == nil, pendingFiles == nil else { return }
                 let local = files.filter { urls.contains($0) && !isFolder($0) }
                 guard !local.isEmpty else { return }
                 selectedFiles = Set(local)
@@ -295,7 +357,7 @@ struct MainView: View {
                 } else if local.contains(where: isD64) {
                     log = "Drag one D64 image or a selection of loose files."
                 } else {
-                    openComposer(local)
+                    offerFiles(local)
                 }
             }
         }
@@ -342,6 +404,22 @@ struct MainView: View {
                 failed = true
                 log = "Formatting did not complete.\n" + result.output
             }
+        }
+    }
+
+    private var cleaningDrive: Drive? {
+        guard let drive = d64Drive, drive.name.contains("1541"),
+              Bundle.main.url(forResource: "clean-head", withExtension: "bin") != nil else { return nil }
+        return drive
+    }
+
+    private func cleanDriveHead() {
+        guard let drive = cleaningDrive,
+              let program = Bundle.main.url(forResource: "clean-head", withExtension: "bin") else { return }
+        let currentAdapter = adapter
+        startOperation("Running cleaning cycle…", cancellable: false) {
+            try await Bridge.cleanHead(adapter: currentAdapter, drive: drive.id, program: program)
+            log = "Cleaning cycle finished on drive \(drive.id)."
         }
     }
 
@@ -414,9 +492,7 @@ struct MainView: View {
                     if selectedLocalFiles.count == 1, let image = selectedLocalFiles.first, isD64(image) {
                         Button("Write D64…") { prepareDiskWrite(image) }.disabled(d64Drive == nil)
                     } else if !selectedLocalFiles.contains(where: isD64) {
-                        Button(d64Drive == nil ? "Create D64…" : "Use selected files…") {
-                            openComposer(selectedLocalFiles)
-                        }
+                        Button("Use selected files…") { offerFiles(selectedLocalFiles) }
                     } else {
                         Text("Select one D64 or loose files.").font(.caption).foregroundStyle(.secondary)
                     }
@@ -479,10 +555,11 @@ struct MainView: View {
     }
 
     private func startOperation(_ title: String, initialProgress: Double? = nil, failureNote: String? = nil,
-                                action: @escaping @MainActor () async throws -> Void) {
+                                cancellable: Bool = true, action: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }
         operationTitle = title
         operationProgress = initialProgress
+        canCancel = cancellable
         failed = false
         operation = Task { @MainActor in
             defer {

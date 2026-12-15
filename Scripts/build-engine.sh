@@ -101,6 +101,31 @@ for filename in ("libopencbm.dylib", "libopencbm-xum1541.dylib", "libopencbm-xu1
 PY
 fi
 
+cat > "$work/clean-head.cfg" <<'CFG'
+MEMORY { DRIVE: start = $0500, size = $0100, file = %O, fill = yes; }
+SEGMENTS { CODE: load = DRIVE, type = ro; }
+CFG
+ca65 -o "$work/clean-head.o" Scripts/clean-head.s
+ld65 -C "$work/clean-head.cfg" -o "$work/lib/clean-head.bin" "$work/clean-head.o"
+cat > "$work/clean-head-test.cfg" <<'CFG'
+MEMORY {
+  HEADER: start = $0000, size = $000C, file = %O;
+  CODE: start = $2000, size = $1000, file = %O;
+}
+SEGMENTS {
+  HEADER: load = HEADER, type = ro;
+  CODE: load = CODE, type = ro;
+}
+CFG
+cp Tests/clean-head.s "$work/clean-head-test.s"
+(
+  cd "$work"
+  ca65 -o clean-head-test.o clean-head-test.s
+  ld65 -C clean-head-test.cfg -o clean-head-test clean-head-test.o
+  sim65 -c -x 17000000 clean-head-test
+)
+printf '1541 cleaning routine restored the motor and phase and refused unsafe states\n'
+
 ditto -c -k "$work/bin" "$work/bin.zip"
 ditto -c -k "$work/lib" "$work/lib.zip"
 ditto -c -k "$downloads" "$work/sources.zip"
