@@ -4,13 +4,17 @@ Native SwiftUI front end for the XUM1541 (including ZoomFloppy) and XU1541 USB a
 
 ## Development build
 
-Download the `OpenCBM-Universal-2` artifact from the [GitHub Actions run](https://github.com/asapreta/OpenCBM-macOS/actions). Extract the archive and open `OpenCBM.app` in Finder. The bundled build contains the native OpenCBM executable, USB plugins and libusb. It generates its adapter configuration in a private temporary directory for each operation. Homebrew supplies two build tools to CI. Opening and using the bundled app does not require Homebrew or Terminal. GitHub development builds use an ad-hoc signature. A distribution build still needs Developer ID signing and notarization.
+Download the `OpenCBM-Universal-2` artifact from the [GitHub Actions run](https://github.com/asapreta/OpenCBM-macOS/actions). Extract the archive and open `OpenCBM.app` in Finder. The bundled build contains the native OpenCBM executables, USB plugins and libusb. It generates its adapter configuration in a private temporary directory for each operation. Homebrew supplies two build tools to CI. Opening and using the bundled app does not require Homebrew or Terminal. GitHub development builds use an ad-hoc signature. A distribution build still needs Developer ID signing and notarization.
 
-Choose the USB adapter, click **Detect**, then select a drive to identify it, read its directory or request drive status. Use **Reset bus** to reset the devices on the selected adapter. In-progress operations can be cancelled and time out after 30 seconds. Use **Up** in the Mac files pane to open the parent folder. The pane lists local files and opens folders. Image mounting, disk image creation, file transfers and formatting are not implemented in this build.
+Choose the USB adapter, click **Detect**, and select a drive. **Directory** lists the floppy contents. The **Tools** menu includes drive identification, status, and IEC reset.
+
+**Read disk** copies a standard 35-track floppy to a D64 on the Mac. The destination is saved only after all 683 blocks have been copied. **Write disk** takes a standard 35-track D64 and overwrites the selected floppy after explicit confirmation. Use a formatted, writable disk. Disk transfers require a detected 1541, 1570 or 1571-compatible drive at address 8–11. A cancelled or failed write can leave a partially overwritten disk.
+
+In **Mac files**, use **Up** to open the parent folder. Select loose files and choose **Tools → Create D64…**. The composer can add files from multiple folders, lets you pick PRG, SEQ or USR for each file, and saves a D64 without a connected drive. File bytes are preserved. Names use the Commodore directory's 16-character limit, with unique suffixes when names collide. A standard image can hold up to 144 directory entries and 664 data blocks. The current release supports 35-track D64 images.
 
 ## Build from source
 
-On macOS with the Xcode command-line tools, `bash Scripts/build.sh` builds the Universal 2 UI. For local development it can use an existing OpenCBM installation. The Actions workflow builds the embedded engine on native Intel and Apple Silicon runners, merges both architectures and checks the bundle after moving it to a path with spaces. The bridge tests cover device detection output, subprocess output, timeout and cancellation.
+On macOS with the Xcode command-line tools, `bash Scripts/build.sh` builds the Universal 2 UI. For local development it can use an existing OpenCBM installation. The Actions workflow builds the embedded engine on native Intel and Apple Silicon runners, merges both architectures and checks the bundle after moving it to a path with spaces. Tests cover device detection output, subprocess output, timeout, cancellation, complete-transfer reporting, and D64 geometry, file payloads, allocation and error maps.
 
 OpenCBM and libusb are separate upstream components. Their exact source archives and licenses are included in the bundled app under `Contents/Resources/EngineSource`. Build and packaging commands are in [Scripts/build-engine.sh](Scripts/build-engine.sh) and [Scripts/build.sh](Scripts/build.sh).
 

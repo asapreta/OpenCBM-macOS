@@ -39,28 +39,51 @@ enum Bridge {
         }
     }
 
-    static func run(adapter: String, arguments: [String]) async throws -> CommandResult {
+    static func run(adapter: String, arguments: [String], tool: String = "cbmctrl",
+                    timeout: TimeInterval = 30) async throws -> CommandResult {
+        let command = ["--adapter=\(adapter)"] + arguments
         if let resources = Bundle.main.resourceURL {
-            let executable = resources.appendingPathComponent("bin/cbmctrl")
+            let executable = resources.appendingPathComponent("bin/" + tool)
             if FileManager.default.isExecutableFile(atPath: executable.path) {
                 return try await run(
-                    executable: executable, arguments: ["--adapter=\(adapter)"] + arguments,
-                    timeout: 30, bundledResources: resources
+                    executable: executable, arguments: command,
+                    timeout: timeout, bundledResources: resources
                 )
             }
         }
-        let candidates = [
-            "/opt/homebrew/bin/cbmctrl",
-            "/usr/local/bin/cbmctrl"
-        ]
+        let candidates = ["/opt/homebrew/bin/", "/usr/local/bin/"].map { $0 + tool }
         guard let path = candidates.first(where: FileManager.default.isExecutableFile(atPath:)) else {
             throw BridgeError.engineMissing
         }
-        return try await run(
-            executable: URL(fileURLWithPath: path),
-            arguments: ["--adapter=\(adapter)"] + arguments,
-            timeout: 30
-        )
+        return try await run(executable: URL(fileURLWithPath: path), arguments: command, timeout: timeout)
+    }
+
+    static func fullDiskCopied(_ result: CommandResult) -> Bool {
+        // OpenCBM 0.4.99.104 can report exit status zero after a failed or partial copy.
+        result.status == 0 && result.output.split(whereSeparator: \.isNewline).contains {
+            $0.trimmingCharacters(in: .whitespaces) == "\(D64.blockCount) blocks copied."
+        }
+    }
+
+    static func transfer(adapter: String, drive: Int, imageToWrite: Data? = nil) async throws -> (CommandResult, Data?) {
+        let manager = FileManager.default
+        let scratch = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: scratch, withIntermediateDirectories: false,
+                                    attributes: [.posixPermissions: 0o700])
+        defer { try? manager.removeItem(at: scratch) }
+        let image = scratch.appendingPathComponent("disk.d64")
+        var arguments = ["--end-track=35"]
+        if let imageToWrite {
+            try imageToWrite.write(to: image)
+            arguments += [image.path, String(drive)]
+        } else {
+            arguments += ["--error-map=always", String(drive), image.path]
+        }
+        let result = try await run(adapter: adapter, arguments: arguments, tool: "d64copy", timeout: 300)
+        try Task.checkCancellation()
+        guard fullDiskCopied(result), imageToWrite == nil else { return (result, nil) }
+        let readback = try D64.imageForWriting(at: image)
+        return (result, readback)
     }
 
     static func bundledConfiguration(resources: URL) -> String {
@@ -121,8 +144,12 @@ enum Bridge {
                 try Task.checkCancellation()
             } catch {
                 if process.isRunning {
-                    // A blocked helper may ignore SIGTERM. Kill it before releasing the UI.
-                    kill(process.processIdentifier, SIGKILL)
+                    process.interrupt()
+                    let grace = ProcessInfo.processInfo.systemUptime + 0.5
+                    while process.isRunning && ProcessInfo.processInfo.systemUptime < grace {
+                        usleep(20_000)
+                    }
+                    if process.isRunning { kill(process.processIdentifier, SIGKILL) }
                 }
                 process.waitUntilExit()
                 throw error

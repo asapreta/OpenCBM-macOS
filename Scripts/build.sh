@@ -22,7 +22,7 @@ if [[ "${BUNDLE_ENGINE:-0}" == 1 ]]; then
   done
 
   mkdir -p "$resources/bin" "$resources/lib" "$resources/EngineSource"
-  for file in bin/cbmctrl lib/libopencbm.dylib lib/libopencbm-xum1541.dylib \
+  for file in bin/cbmctrl bin/d64copy lib/libopencbm.dylib lib/libopencbm-xum1541.dylib \
               lib/libopencbm-xu1541.dylib lib/libusb-1.0.0.dylib; do
     lipo -create "build/engine-arm64/$file" "build/engine-x86_64/$file" -output "$resources/$file"
     lipo "$resources/$file" -verify_arch arm64 x86_64

@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-26
             arch: arm64
           - runner: macos-15-intel
             arch: x86_64
@@ -32,7 +32,7 @@ jobs:
           if-no-files-found: error
 
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     needs: engine
     timeout-minutes: 15
     steps:
@@ -41,9 +41,9 @@ jobs:
         with:
           pattern: engine-*
           path: build
-      - name: Run bridge tests
+      - name: Run bridge and D64 tests
         run: |
-          xcrun swiftc -swift-version 5 Sources/Bridge.swift Tests/main.swift -o build/BridgeTests
+          xcrun swiftc -swift-version 5 Sources/Bridge.swift Sources/D64.swift Tests/main.swift -o build/BridgeTests
           build/BridgeTests
       - name: Compile and verify Universal 2
         env:
@@ -55,6 +55,7 @@ jobs:
           ditto build/OpenCBM.app "build/Relocation test/OpenCBM.app"
           resources="build/Relocation test/OpenCBM.app/Contents/Resources"
           "$resources/bin/cbmctrl" --help
+          "$resources/bin/d64copy" --help
           python3 - "$resources/lib" <<'PY'
           import ctypes
           import pathlib
