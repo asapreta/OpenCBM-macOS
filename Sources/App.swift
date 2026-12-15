@@ -22,6 +22,7 @@ struct MainView: View {
     @State private var log = "Ready to detect devices."
     @State private var folder = FileManager.default.homeDirectoryForCurrentUser
     @State private var files: [URL] = []
+    @State private var folderError: String?
     var classic: Bool { appearance == "1541 Classic" }
     var beige: Color { Color(red: 0.91, green: 0.87, blue: 0.80) }
     var body: some View {
@@ -51,11 +52,7 @@ struct MainView: View {
                 }
             }
             HSplitView {
-                VStack(alignment: .leading) {
-                    HStack { Label("Mac files", systemImage: "folder"); Spacer(); Button("Choose folder…") { let p = NSOpenPanel(); p.canChooseDirectories = true; p.canChooseFiles = false; if p.runModal() == .OK, let u = p.url { folder = u; refresh() } } }
-                    Text(folder.path).font(.caption).lineLimit(1)
-                    List(files, id: \.self) { u in Button(u.lastPathComponent) { var isDir: ObjCBool = false; if FileManager.default.fileExists(atPath: u.path, isDirectory: &isDir), isDir.boolValue { folder = u; refresh() } }.buttonStyle(.plain) }
-                }.frame(minWidth: 300)
+                macFiles.frame(minWidth: 300)
                 VStack(alignment: .leading) {
                     Label("Commodore directory", systemImage: "externaldrive")
                     ScrollView { Text(directory).font(.system(.body, design: .monospaced)).frame(maxWidth: .infinity, alignment: .leading).padding(12).foregroundColor(classic ? Color(red: 0.75, green: 0.69, blue: 0.98) : .primary).textSelection(.enabled) }.background(classic ? Color(red: 0.24, green: 0.21, blue: 0.51) : Color(nsColor: .textBackgroundColor)).cornerRadius(6)
@@ -66,7 +63,7 @@ struct MainView: View {
         }
         .padding(18)
         .background(classic ? beige : Color(nsColor: .windowBackgroundColor))
-        .onAppear { refresh() }
+        .onAppear { openFolder(folder) }
         .onDisappear { operation?.cancel() }
         .alert("Reset the IEC bus?", isPresented: $confirmsReset) {
             Button("Reset") { execute(["reset"], reset: true) }
@@ -75,7 +72,75 @@ struct MainView: View {
             Text("This resets all devices on the selected adapter’s IEC bus. Save any work on connected devices first.")
         }
     }
-    func refresh() { files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]))?.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending } ?? [] }
+    private var parentFolder: URL? {
+        let current = folder.standardizedFileURL
+        guard current.pathComponents.count > 1 else { return nil }
+        return current.deletingLastPathComponent()
+    }
+
+    private var macFiles: some View {
+        VStack(alignment: .leading) {
+            HStack {
+                Label("Mac files", systemImage: "folder")
+                Spacer()
+                Button {
+                    if let parentFolder { openFolder(parentFolder) }
+                } label: {
+                    Label("Up", systemImage: "arrow.up")
+                }
+                .disabled(parentFolder == nil)
+                .help("Open the parent folder")
+
+                Button("Choose folder…") {
+                    let panel = NSOpenPanel()
+                    panel.canChooseDirectories = true
+                    panel.canChooseFiles = false
+                    panel.directoryURL = folder
+                    if panel.runModal() == .OK, let chosen = panel.url {
+                        openFolder(chosen)
+                    }
+                }
+            }
+            Text(folder.path).font(.caption).lineLimit(1).truncationMode(.middle)
+            if let folderError {
+                Text(folderError).font(.caption).foregroundStyle(.secondary)
+            }
+            List(files, id: \.self) { url in
+                if isFolder(url) {
+                    Button {
+                        openFolder(url)
+                    } label: {
+                        Label(url.lastPathComponent, systemImage: "folder")
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text(url.lastPathComponent)
+                }
+            }
+        }
+    }
+
+    private func isFolder(_ url: URL) -> Bool {
+        var directory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &directory)
+            && directory.boolValue
+    }
+
+    private func openFolder(_ url: URL) {
+        do {
+            let entries = try FileManager.default.contentsOfDirectory(
+                at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+            )
+            files = entries.sorted {
+                $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+            }
+            folder = url
+            folderError = nil
+        } catch {
+            folderError = error.localizedDescription
+        }
+    }
+
     func execute(_ args: [String], detection: Bool = false, listing: Bool = false, reset: Bool = false) {
         guard !busy else { return }; busy = true; failed = false
         if detection { drives = []; directory = "No directory loaded." }
