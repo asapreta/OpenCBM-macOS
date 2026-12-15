@@ -17,6 +17,7 @@ struct MainView: View {
     @State private var busy = false
     @State private var failed = false
     @State private var operation: Task<Void, Never>?
+    @State private var confirmsReset = false
     @State private var directory = "No directory loaded."
     @State private var log = "Ready to detect devices."
     @State private var folder = FileManager.default.homeDirectoryForCurrentUser
@@ -41,6 +42,8 @@ struct MainView: View {
                 Button { execute(["identify", String(selected)]) } label: { Label("Identify", systemImage: "info.circle") }.disabled(busy || drives.isEmpty)
                 Button { execute(["dir", String(selected)], listing: true) } label: { Label("Directory", systemImage: "list.bullet") }.disabled(busy || drives.isEmpty)
                 Button { execute(["status", String(selected)]) } label: { Label("Status", systemImage: "checkmark.circle") }.disabled(busy || drives.isEmpty)
+                Button { confirmsReset = true } label: { Label("Reset bus", systemImage: "arrow.clockwise") }
+                    .disabled(busy)
                 Spacer()
                 if busy {
                     ProgressView().controlSize(.small)
@@ -60,10 +63,20 @@ struct MainView: View {
             }
             GroupBox("Operation log") { ScrollView { Text(log).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(height: 85) }
             HStack { Circle().fill(failed ? Color.red : (drives.isEmpty ? Color.gray : Color.green)).frame(width: 9, height: 9); Text(busy ? "Working…" : (failed ? "Operation failed" : (drives.isEmpty ? "No drive detected" : "Drive detected"))); Spacer(); Text("0.1 development").foregroundStyle(.secondary) }.font(.caption)
-        }.padding(18).background(classic ? beige : Color(nsColor: .windowBackgroundColor)).onAppear { refresh() }.onDisappear { operation?.cancel() }
+        }
+        .padding(18)
+        .background(classic ? beige : Color(nsColor: .windowBackgroundColor))
+        .onAppear { refresh() }
+        .onDisappear { operation?.cancel() }
+        .alert("Reset the IEC bus?", isPresented: $confirmsReset) {
+            Button("Reset") { execute(["reset"], reset: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This resets all devices on the selected adapter’s IEC bus. Save any work on connected devices first.")
+        }
     }
     func refresh() { files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]))?.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending } ?? [] }
-    func execute(_ args: [String], detection: Bool = false, listing: Bool = false) {
+    func execute(_ args: [String], detection: Bool = false, listing: Bool = false, reset: Bool = false) {
         guard !busy else { return }; busy = true; failed = false
         if detection { drives = []; directory = "No directory loaded." }
         let currentAdapter = adapter
@@ -75,7 +88,9 @@ struct MainView: View {
             do {
                 let result = try await Bridge.run(adapter: currentAdapter, arguments: args)
                 try Task.checkCancellation()
-                failed = result.status != 0
+                let emptyScan = detection && result.status == 1
+                    && result.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                failed = result.status != 0 && !emptyScan
                 log = result.output.isEmpty && failed
                     ? "OpenCBM exited with status \(result.status)." : result.output
                 guard !failed else { return }
@@ -85,6 +100,11 @@ struct MainView: View {
                     if drives.isEmpty && log.isEmpty { log = "No IEC drives detected." }
                 }
                 if listing { directory = result.output }
+                if reset {
+                    drives = []
+                    directory = "Detect devices after reset."
+                    if log.isEmpty { log = "IEC bus reset." }
+                }
             } catch is CancellationError {
                 log = "Operation cancelled."
             } catch {
