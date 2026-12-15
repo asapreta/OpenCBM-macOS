@@ -2,14 +2,35 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 app=build/OpenCBM.app
+resources="$app/Contents/Resources"
 sdk=$(xcrun --sdk macosx --show-sdk-path)
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$resources"
 for arch in arm64 x86_64; do
-  xcrun swiftc -swift-version 5 -sdk "$sdk" -target "$arch-apple-macos13.0" -parse-as-library Sources/*.swift -o "build/OpenCBM-$arch"
+  xcrun swiftc -swift-version 5 -sdk "$sdk" -target "$arch-apple-macos13.0" \
+    -parse-as-library Sources/*.swift -o "build/OpenCBM-$arch"
 done
 lipo -create build/OpenCBM-arm64 build/OpenCBM-x86_64 -output "$app/Contents/MacOS/OpenCBM"
-cp Resources/1541.png "$app/Contents/Resources/"
+cp Resources/1541.png "$resources/"
 cp Resources/Info.plist "$app/Contents/"
+
+if [[ "${BUNDLE_ENGINE:-0}" == 1 ]]; then
+  for arch in arm64 x86_64; do
+    for folder in bin lib; do
+      ditto -x -k "build/engine-$arch/$folder.zip" "build/engine-$arch/$folder"
+    done
+  done
+
+  mkdir -p "$resources/bin" "$resources/lib" "$resources/EngineSource"
+  for file in bin/cbmctrl lib/libopencbm.dylib lib/libopencbm-xum1541.dylib \
+              lib/libopencbm-xu1541.dylib lib/libusb-1.0.0.dylib; do
+    lipo -create "build/engine-arm64/$file" "build/engine-x86_64/$file" -output "$resources/$file"
+    lipo -verify_arch arm64 x86_64 "$resources/$file"
+    codesign --force --sign - "$resources/$file"
+  done
+  ditto -x -k build/engine-arm64/sources.zip "$resources/EngineSource"
+fi
+
 codesign --force --sign - "$app"
 lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/OpenCBM"
-codesign --verify --strict "$app"
+codesign --verify --deep --strict "$app"

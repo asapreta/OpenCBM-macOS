@@ -8,22 +8,71 @@ permissions:
   contents: read
 
 jobs:
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: brew install cc65 pkgconf
+      - name: Build OpenCBM and USB plugins from source
+        run: bash Scripts/build-engine.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-${{ matrix.arch }}
+          path: build/engine-${{ matrix.arch }}/*.zip
+          if-no-files-found: error
+
   build:
     runs-on: macos-15
+    needs: engine
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: engine-*
+          path: build
       - name: Run bridge tests
         run: |
-          mkdir -p build
           xcrun swiftc -swift-version 5 Sources/Bridge.swift Tests/main.swift -o build/BridgeTests
           build/BridgeTests
       - name: Compile and verify Universal 2
+        env:
+          BUNDLE_ENGINE: '1'
         run: bash Scripts/build.sh
+      - name: Smoke-test the relocated bundle
+        run: |
+          mkdir -p "build/Relocation test"
+          ditto build/OpenCBM.app "build/Relocation test/OpenCBM.app"
+          resources="build/Relocation test/OpenCBM.app/Contents/Resources"
+          "$resources/bin/cbmctrl" --help
+          python3 - "$resources/lib" <<'PY'
+          import ctypes
+          import pathlib
+          import sys
+
+          for plugin in pathlib.Path(sys.argv[1]).glob("libopencbm-*.dylib"):
+              ctypes.CDLL(str(plugin.resolve()))
+              print(f"Loaded relocated {plugin.name}")
+          PY
       - name: Archive the app
         run: ditto -c -k --keepParent build/OpenCBM.app build/OpenCBM.zip
       - uses: actions/upload-artifact@v4
         with:
           name: OpenCBM-Universal-2
           path: build/OpenCBM.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenCBM-engine-source-and-licenses
+          path: build/engine-arm64/sources.zip
           if-no-files-found: error

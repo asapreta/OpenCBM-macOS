@@ -1,13 +1,18 @@
-# OpenCBM for macOS — 0.1 development snapshot
-Native SwiftUI front end for USB XUM1541 (including ZoomFloppy) and XU1541. macOS 13+ target. System, Light, Dark and 1541 Classic appearance. Original supplied drive illustration with simulated operation LEDs; not physical LED telemetry.
+# OpenCBM for macOS
 
-## Build and test
-On a Mac with Xcode command-line tools, run `bash Scripts/build.sh` or use the included GitHub Actions workflow. The resulting app is ad-hoc signed, not notarized. For this development snapshot, install the OpenCBM engine separately (Homebrew `brew install opencbm` and configure the USB plugins as described upstream). The GUI searches the two standard Homebrew executable paths or a bundled bin directory. The final release must bundle the tools, plugin configuration and libusb independently of Homebrew. No Terminal is needed to operate the GUI once the engine is configured.
+Native SwiftUI front end for the XUM1541 (including ZoomFloppy) and XU1541 USB adapters. The deployment target is macOS 13. The app offers Light, Dark and 1541 Classic themes, plus a setting that follows the system. The 1541 illustration uses virtual LEDs to indicate detection, activity and errors.
 
-## Scope
-Detect, identify, directory and status via real cbmctrl subprocesses, selectable USB plugin, local folder browser, operation output and theme persistence. No disk writing or formatting implemented yet. No transfer progress percentage: only indeterminate busy status. PETSCII-style directory uses a system monospace font pending font licensing. No simulated hardware results. Operations can be cancelled in the app and time out after 30 seconds.
+## Development build
 
-## Validation
-Linux: Swift bridge typechecked, SwiftUI source parsed (not typechecked against Apple SDK), parser smoke tests passed, shell syntax checked. macOS compilation, GUI rendering, hardware communication and bundled engine not validated. GitHub workflow supplied but not run. Original image supplied by user; confirm redistribution rights before public release.
+Download the `OpenCBM-Universal-2` artifact from the [GitHub Actions run](https://github.com/asapreta/OpenCBM-macOS/actions). Extract the archive and open `OpenCBM.app` in Finder. The bundled build contains the native OpenCBM executable, USB plugins and libusb. It generates its adapter configuration in a private temporary directory for each operation. Homebrew supplies two build tools to CI. Opening and using the bundled app does not require Homebrew or Terminal. GitHub development builds use an ad-hoc signature. A distribution build still needs Developer ID signing and notarization.
 
-References: https://github.com/OpenCBM/OpenCBM ; https://formulae.brew.sh/formula/opencbm ; https://opencbm.trikaliotis.net/opencbm-18.html ; https://lallafa.de/blog/c64-projects/opencbm-on-mac/
+Choose the USB adapter, click **Detect**, then select a drive to identify it, read its directory or request drive status. In progress operations can be cancelled and time out after 30 seconds. The Mac files pane can browse local folders. The app does not currently write or format disks.
+
+## Build from source
+
+On macOS with the Xcode command-line tools, `bash Scripts/build.sh` builds the Universal 2 UI. For local development it can use an existing OpenCBM installation. The Actions workflow builds the embedded engine on native Intel and Apple Silicon runners, merges both architectures and checks the bundle after moving it to a path with spaces. The bridge tests cover device detection output, subprocess output, timeout and cancellation.
+
+OpenCBM and libusb are separate upstream components. Their exact source archives and licenses are included in the bundled app under `Contents/Resources/EngineSource`. Build and packaging commands are in [Scripts/build-engine.sh](Scripts/build-engine.sh) and [Scripts/build.sh](Scripts/build.sh).
+
+- [OpenCBM upstream](https://github.com/OpenCBM/OpenCBM)
+- [libusb upstream](https://github.com/libusb/libusb)

@@ -29,3 +29,15 @@ do {
 }
 
 print("Drive parsing, command output, timeout and cancellation passed")
+
+let resources = URL(fileURLWithPath: "/Test App/Contents/Resources")
+let config = try await Bridge.run(
+    executable: shell,
+    arguments: ["-c", "cat \"$OPENCBM_HOME/etc/opencbm.conf\""],
+    timeout: 5,
+    bundledResources: resources
+)
+precondition(config.status == 0)
+precondition(config.output.contains("location=/Test App/Contents/Resources/lib/libopencbm-xum1541.dylib"))
+precondition(config.output.contains("location=/Test App/Contents/Resources/lib/libopencbm-xu1541.dylib"))
+print("Bundled engine configuration passed")

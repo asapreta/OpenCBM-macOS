@@ -40,11 +40,19 @@ enum Bridge {
     }
 
     static func run(adapter: String, arguments: [String]) async throws -> CommandResult {
+        if let resources = Bundle.main.resourceURL {
+            let executable = resources.appendingPathComponent("bin/cbmctrl")
+            if FileManager.default.isExecutableFile(atPath: executable.path) {
+                return try await run(
+                    executable: executable, arguments: ["--adapter=\(adapter)"] + arguments,
+                    timeout: 30, bundledResources: resources
+                )
+            }
+        }
         let candidates = [
-            Bundle.main.resourceURL?.appendingPathComponent("bin/cbmctrl").path,
             "/opt/homebrew/bin/cbmctrl",
             "/usr/local/bin/cbmctrl"
-        ].compactMap { $0 }
+        ]
         guard let path = candidates.first(where: FileManager.default.isExecutableFile(atPath:)) else {
             throw BridgeError.engineMissing
         }
@@ -55,8 +63,23 @@ enum Bridge {
         )
     }
 
+    static func bundledConfiguration(resources: URL) -> String {
+        let library = resources.appendingPathComponent("lib")
+        return """
+        [plugins]
+        default=xum1541
+
+        [xum1541]
+        location=\(library.appendingPathComponent("libopencbm-xum1541.dylib").path)
+
+        [xu1541]
+        location=\(library.appendingPathComponent("libopencbm-xu1541.dylib").path)
+
+        """
+    }
+
     static func run(executable: URL, arguments: [String], timeout: TimeInterval,
-                    environment: [String: String]? = nil) async throws -> CommandResult {
+                    bundledResources: URL? = nil) async throws -> CommandResult {
         let worker = Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
             let manager = FileManager.default
@@ -72,7 +95,15 @@ enum Bridge {
             let process = Process()
             process.executableURL = executable
             process.arguments = arguments
-            process.environment = environment
+            if let bundledResources {
+                let etc = scratch.appendingPathComponent("etc")
+                try manager.createDirectory(at: etc, withIntermediateDirectories: false)
+                try bundledConfiguration(resources: bundledResources)
+                    .write(to: etc.appendingPathComponent("opencbm.conf"), atomically: true, encoding: .utf8)
+                var environment = ProcessInfo.processInfo.environment
+                environment["OPENCBM_HOME"] = scratch.path
+                process.environment = environment
+            }
             process.standardInput = FileHandle.nullDevice
             process.standardOutput = output
             process.standardError = output

@@ -1,0 +1,84 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+opencbm_version=0.4.99.104
+libusb_version=1.0.30
+work="$PWD/build/engine-$(uname -m)"
+downloads="$work/sources"
+mkdir -p "$downloads" "$work/bin" "$work/lib"
+export MACOSX_DEPLOYMENT_TARGET=13.0
+
+fetch() {
+  local url=$1 expected=$2 dest=$3
+  curl --fail --location --retry 3 --silent --show-error "$url" --output "$dest"
+  printf '%s  %s\n' "$expected" "$dest" | shasum -a 256 --check
+}
+
+fetch "https://github.com/OpenCBM/OpenCBM/archive/refs/tags/v$opencbm_version.tar.gz" \
+  5499cd1143b4a246d6d7e93b94efbdf31fda0269d939d227ee5bcc0406b5056a \
+  "$downloads/OpenCBM-$opencbm_version.tar.gz"
+fetch "https://github.com/libusb/libusb/releases/download/v$libusb_version/libusb-$libusb_version.tar.bz2" \
+  fea36f34f9156400209595e300840767ab1a385ede1dc7ee893015aea9c6dbaf \
+  "$downloads/libusb-$libusb_version.tar.bz2"
+
+mkdir -p "$work/libusb-src" "$work/opencbm-src"
+tar -xf "$downloads/libusb-$libusb_version.tar.bz2" -C "$work/libusb-src" --strip-components=1
+tar -xf "$downloads/OpenCBM-$opencbm_version.tar.gz" -C "$work/opencbm-src" --strip-components=1
+(
+  cd "$work/libusb-src"
+  ./configure --prefix="$work/usb-prefix" --disable-static
+  make -j "$(sysctl -n hw.ncpu)"
+  make install
+)
+export PKG_CONFIG_PATH="$work/usb-prefix/lib/pkgconfig"
+(
+  cd "$work/opencbm-src"
+  make -f LINUX/Makefile PREFIX="$work/cbm-prefix" LDCONFIG= opencbm plugin-xum1541 plugin-xu1541
+)
+
+cp "$work/opencbm-src/opencbm/cbmctrl/cbmctrl" "$work/bin/"
+cp -L "$work/opencbm-src/opencbm/lib/libopencbm.dylib" "$work/lib/"
+for plugin in xum1541 xu1541; do
+  cp -L "$work/opencbm-src/opencbm/lib/plugin/$plugin/libopencbm-$plugin.dylib" "$work/lib/"
+done
+cp -L "$work/usb-prefix/lib/libusb-1.0.0.dylib" "$work/lib/"
+cp "$work/opencbm-src/opencbm/COPYING" "$downloads/OpenCBM-COPYING"
+cp "$work/libusb-src/COPYING" "$downloads/libusb-COPYING"
+
+# Upstream dylib IDs and links contain build-machine paths.
+for file in "$work/lib/"*.dylib; do
+  install_name_tool -id "@loader_path/${file##*/}" "$file"
+done
+for file in "$work/bin/cbmctrl" "$work/lib/"*.dylib; do
+  while IFS= read -r dependency; do
+    case "${dependency##*/}" in
+      libopencbm*.dylib) replacement=libopencbm.dylib ;;
+      libusb-1.0*.dylib) replacement=libusb-1.0.0.dylib ;;
+      *) continue ;;
+    esac
+    if [[ "$file" == "$work/bin/"* ]]; then
+      relocated="@loader_path/../lib/$replacement"
+    else
+      relocated="@loader_path/$replacement"
+    fi
+    install_name_tool -change "$dependency" "$relocated" "$file"
+  done < <(otool -L "$file" | awk 'NR > 1 {print $1}')
+  codesign --force --sign - "$file"
+done
+
+"$work/bin/cbmctrl" --help
+python3 - "$work/lib" <<'PY'
+import ctypes
+import pathlib
+import sys
+
+libs = pathlib.Path(sys.argv[1])
+for filename in ("libopencbm.dylib", "libopencbm-xum1541.dylib", "libopencbm-xu1541.dylib"):
+    ctypes.CDLL(str(libs / filename))
+    print(f"Loaded {filename}")
+PY
+
+ditto -c -k "$work/bin" "$work/bin.zip"
+ditto -c -k "$work/lib" "$work/lib.zip"
+ditto -c -k "$downloads" "$work/sources.zip"
