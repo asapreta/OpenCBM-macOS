@@ -1,0 +1,13 @@
+name: macOS Universal development build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash Scripts/build.sh
+      - run: ditto -c -k --keepParent build/OpenCBM.app build/OpenCBM.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenCBM-development
+          path: build/OpenCBM.zip
