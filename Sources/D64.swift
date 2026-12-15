@@ -200,9 +200,9 @@ enum D64 {
     }
 
     private static func cleanName(_ value: String, fallback: String) -> String {
-        let allowed = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ._-".utf8)
+        let allowed = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .-".utf8)
         let folded = value.folding(options: .diacriticInsensitive, locale: Locale(identifier: "en_US_POSIX"))
-        let bytes = folded.uppercased().utf8.map { allowed.contains($0) ? $0 : 0x5F }
+        let bytes = folded.uppercased().utf8.map { allowed.contains($0) ? $0 : 0x2D }
         let cleaned = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespaces)
         return cleaned.isEmpty ? fallback : cleaned
     }

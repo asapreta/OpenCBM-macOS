@@ -76,9 +76,11 @@ enum Bridge {
         defer { try? manager.removeItem(at: scratch) }
         let source = scratch.appendingPathComponent("payload")
         try file.data.write(to: source)
+        // cbmcopy converts lowercase ASCII letters to the unshifted PETSCII used in the D64 directory.
+        let outputName = file.name.lowercased()
         return try await run(
             adapter: adapter,
-            arguments: ["--write", "--raw", "--no-progress", "--output=\(file.name)",
+            arguments: ["--write", "--raw", "--no-progress", "--output=\(outputName)",
                         "--file-type=\(file.kind.label.prefix(1))", String(drive), source.path],
             tool: "cbmcopy", timeout: 300
         )
