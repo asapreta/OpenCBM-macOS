@@ -104,6 +104,8 @@ struct MainView: View {
     private let panelSubtitleHeight: CGFloat = 22
     private let panelSpacing: CGFloat = 8
     private let classicKeyHeight: CGFloat = 91
+    private let sideKeyCrop: CGFloat = 0.72
+    private let sideKeyCount: CGFloat = 5
     var body: some View {
         VStack(spacing: 12) {
             HStack {
@@ -210,15 +212,22 @@ struct MainView: View {
             let top = panelHeaderHeight + panelSubtitleHeight + 2 * panelSpacing
             let bottom = panelFooterHeight + panelSpacing
             let available = max(0, geometry.size.height - top - bottom)
-            let gap = min(4, available / 10)
-            let row = max(0, (available - 4 * gap) / 5)
-            let keyHeight = min(classicKeyHeight * 0.8, row / 0.75)
+            let keysHeight = sideKeyCount * classicKeyHeight * sideKeyCrop
+            let spacing = min(8, max(0, (available - keysHeight) / (sideKeyCount - 1)))
 
-            diskToolbar(sideKeyHeight: keyHeight, keySpacing: gap)
-                .frame(width: geometry.size.width, height: available, alignment: .center)
-                .padding(.top, top)
+            Group {
+                if available >= keysHeight {
+                    diskToolbar(sideKeyHeight: classicKeyHeight, keySpacing: spacing)
+                } else {
+                    ScrollView(.vertical) {
+                        diskToolbar(sideKeyHeight: classicKeyHeight, keySpacing: 4)
+                    }
+                }
+            }
+            .frame(width: geometry.size.width, height: available, alignment: .center)
+            .padding(.top, top)
         }
-        .frame(width: 112)
+        .frame(width: 126)
     }
 
     private var macFilePane: some View {
@@ -251,7 +260,7 @@ struct MainView: View {
                     .frame(width: 9, height: 9)
                 Text(failed ? "Operation failed" : (drives.isEmpty ? "No drive detected" : "Drive detected"))
                 Spacer()
-                Text("0.2.9 development").foregroundStyle(.secondary)
+                Text("0.2.10 development").foregroundStyle(.secondary)
             }
             Text(adapter == "xu1541" ? "USB • XU1541" : "USB • XUM1541 / ZoomFloppy")
                 .foregroundStyle(.secondary)
@@ -327,9 +336,9 @@ struct MainView: View {
     private func toolbarLabel(_ title: String, icon: String, sideKeyHeight: CGFloat?) -> some View {
         Group {
             if classic, let artwork = bundledArtwork(title.lowercased().replacingOccurrences(of: " ", with: "-"), extension: "webp") {
-                Image(nsImage: artwork).resizable().scaledToFit()
+                Image(nsImage: artwork).resizable().interpolation(.high).scaledToFit()
                     .frame(height: sideKeyHeight ?? classicKeyHeight)
-                    .frame(height: sideKeyHeight.map { $0 * 0.75 } ?? classicKeyHeight)
+                    .frame(height: sideKeyHeight.map { $0 * sideKeyCrop } ?? classicKeyHeight)
                     .clipped()
             } else {
                 VStack(spacing: 5) {
