@@ -4,14 +4,32 @@ import UniformTypeIdentifiers
 
 @main struct OpenCBMApp: App {
     @AppStorage("appearance") private var appearance = "System"
+    @AppStorage("showDiskMosaic") private var showDiskMosaic = true
+
     var body: some Scene {
-        Window("OpenCBM", id: "main") { MainView(appearance: $appearance).preferredColorScheme(appearance == "Dark" ? .dark : (appearance == "System" ? nil : .light)).frame(minWidth: 860, minHeight: 720) }
+        Window("OpenCBM", id: "main") {
+            MainView(appearance: $appearance, showDiskMosaic: showDiskMosaic)
+                .preferredColorScheme(appearance == "Dark" ? .dark : (appearance == "System" ? nil : .light))
+                .frame(minWidth: 860, minHeight: 720)
+        }
         .defaultSize(width: 1120, height: 760)
-        Settings { Picker("Appearance", selection: $appearance) { ForEach(["System", "Light", "Dark", "1541 Classic"], id: \.self) { Text($0) } }.padding(30).frame(width: 360) }
+
+        Settings {
+            Form {
+                Picker("Appearance", selection: $appearance) {
+                    ForEach(["System", "Light", "Dark", "1541 Classic"], id: \.self) { Text($0) }
+                }
+                Toggle("Show disk mosaic during operations", isOn: $showDiskMosaic)
+            }
+            .padding(24)
+            .frame(width: 390)
+        }
     }
 }
+
 struct MainView: View {
     @Binding var appearance: String
+    let showDiskMosaic: Bool
     @State private var adapter = "xum1541"
     @State private var drives: [Drive] = []
     @State private var selected = 8
@@ -74,7 +92,7 @@ struct MainView: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack {
-                VStack(alignment: .leading) { Text("OpenCBM").font(.system(size: 34, weight: .bold, design: classic ? .monospaced : .default)); Text(classic ? "1541 CLASSIC" : "Commodore disk management").font(.headline); Text("USB • XUM1541 / XU1541").foregroundStyle(.secondary) }
+                brandLogo
                 Spacer()
                 DriveArt(model: drives.first { $0.id == selected }?.name, active: busy, failed: failed).frame(width: 310, height: 130)
             }
@@ -99,12 +117,17 @@ struct MainView: View {
                 }
             }
             FilePaneSplit {
-                macFiles.frame(minWidth: 300).disabled(busy).allowsHitTesting(!busy)
+                if showDiskMosaic, let blockMapMode {
+                    DiskBlockMap(mode: blockMapMode, processed: processedBlocks)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                } else {
+                    macFiles.frame(minWidth: 300).disabled(busy).allowsHitTesting(!busy)
+                }
             } trailing: {
                 commodoreFiles.frame(minWidth: 300)
             }
             operationLog
-            HStack { Circle().fill(failed ? Color.red : (drives.isEmpty ? Color.gray : Color.green)).frame(width: 9, height: 9); Text(failed ? "Operation failed" : (drives.isEmpty ? "No drive detected" : "Drive detected")); Spacer(); Text("0.2.6 development").foregroundStyle(.secondary) }.font(.caption)
+            statusFooter
         }
         .padding(18)
         .background(panelBackground)
@@ -157,6 +180,39 @@ struct MainView: View {
             Text("This resets all devices on the selected adapter’s IEC bus. Save any work on connected devices first.")
         }
     }
+    private var brandLogo: some View {
+        Group {
+            if let image = bundledArtwork("opencbm-logo", extension: "webp") {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 385)
+                    .frame(height: 108)
+                    .clipped()
+                    .accessibilityLabel("OpenCBM — Commodore 64 Disk Management")
+            } else {
+                Text("OpenCBM").font(.largeTitle.weight(.bold))
+            }
+        }
+    }
+
+    private var statusFooter: some View {
+        ZStack {
+            HStack {
+                Circle()
+                    .fill(failed ? Color.red : (drives.isEmpty ? Color.gray : Color.green))
+                    .frame(width: 9, height: 9)
+                Text(failed ? "Operation failed" : (drives.isEmpty ? "No drive detected" : "Drive detected"))
+                Spacer()
+                Text("0.2.7 development").foregroundStyle(.secondary)
+            }
+            Text(adapter == "xu1541" ? "USB • XU1541" : "USB • XUM1541 / ZoomFloppy")
+                .foregroundStyle(.secondary)
+                .help("Selected USB adapter")
+        }
+        .font(.caption)
+    }
+
     private var operationLog: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Operation Log").font(.caption.weight(.semibold))
@@ -316,17 +372,11 @@ struct MainView: View {
         VStack(alignment: .leading) {
             Label("Commodore directory", systemImage: "externaldrive").frame(height: 25)
             Text("Drag Mac files here").font(.caption).foregroundStyle(.secondary).frame(height: 22)
-            Group {
-                if let blockMapMode {
-                    DiskBlockMap(mode: blockMapMode, processed: processedBlocks)
-                } else {
-                    ScrollView {
-                        Text(directory).font(.system(.body, design: .monospaced))
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(12)
-                            .foregroundColor(classic ? Color(red: 0.75, green: 0.69, blue: 0.98) : .primary)
-                            .textSelection(.enabled)
-                    }
-                }
+            ScrollView {
+                Text(directory).font(.system(.body, design: .monospaced))
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                    .foregroundColor(classic ? Color(red: 0.75, green: 0.69, blue: 0.98) : .primary)
+                    .textSelection(.enabled)
             }
             .frame(maxHeight: .infinity)
             .background(classic ? Color(red: 0.24, green: 0.21, blue: 0.51) : Color(nsColor: .textBackgroundColor))

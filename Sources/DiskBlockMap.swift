@@ -33,16 +33,17 @@ struct DiskBlockMap: View {
             }
             Canvas { context, size in
                 let columns = 26
-                let side = min(size.width / CGFloat(columns), size.height / (CGFloat(columns) * 1.22))
-                let cellHeight = side * 1.22
-                let gap = min(1.5, side * 0.21)
-                let originX = (size.width - CGFloat(columns) * side) / 2
-                let originY = (size.height - CGFloat(columns) * cellHeight) / 2
+                let pitchX = size.width / CGFloat(columns)
+                let pitchY = size.height / CGFloat(columns)
+                let gap = min(1.5, min(pitchX, pitchY) * 0.18)
+                let height = pitchY - gap
+                let width = min(pitchX - gap, height * 0.86)
+
                 for block in 0..<D64.dataBlocks {
                     let rect = CGRect(
-                        x: originX + CGFloat(block % columns) * side + gap / 2,
-                        y: originY + CGFloat(block / columns) * cellHeight + gap / 2,
-                        width: side - gap, height: cellHeight - gap
+                        x: CGFloat(block % columns) * pitchX + (pitchX - width) / 2,
+                        y: CGFloat(block / columns) * pitchY + gap / 2,
+                        width: width, height: height
                     )
                     let color: Color = block < processed ? mode.completed
                         : (block == processed && processed > 0 ? .white : Color(red: 0.34, green: 0.35, blue: 0.76))
