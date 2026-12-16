@@ -95,7 +95,7 @@ struct MainView: View {
                 commodoreFiles.frame(minWidth: 300)
             }
             GroupBox("Operation log") { ScrollView { Text(log).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(height: 85) }
-            HStack { Circle().fill(failed ? Color.red : (drives.isEmpty ? Color.gray : Color.green)).frame(width: 9, height: 9); Text(failed ? "Operation failed" : (drives.isEmpty ? "No drive detected" : "Drive detected")); Spacer(); Text("0.2.3 development").foregroundStyle(.secondary) }.font(.caption)
+            HStack { Circle().fill(failed ? Color.red : (drives.isEmpty ? Color.gray : Color.green)).frame(width: 9, height: 9); Text(failed ? "Operation failed" : (drives.isEmpty ? "No drive detected" : "Drive detected")); Spacer(); Text("0.2.4 development").foregroundStyle(.secondary) }.font(.caption)
         }
         .padding(18)
         .background(classic ? beige : Color(nsColor: .windowBackgroundColor))
@@ -167,32 +167,30 @@ struct MainView: View {
             }
             .disabled(d64Drive == nil)
             .help("Write a 35-track D64 to a compatible drive at address 8–11")
-            Menu {
-                Button("Use selected files…") { offerFiles(selectedLocalFiles) }
-                    .disabled(selectedLocalFiles.isEmpty || selectedLocalFiles.contains(where: isD64))
-                Button("Review file types…") { openComposer(selectedLocalFiles) }
-                    .disabled(selectedLocalFiles.isEmpty || selectedLocalFiles.contains(where: isD64))
-                Divider()
-                Button("Clean drive head…") { showsCleaning = true }
-                    .disabled(cleaningDrive == nil)
-                Button("Format disk…") { showsFormat = true }
-                    .disabled(d64Drive == nil)
-                Divider()
-                Button("Identify drive") { execute(["identify", String(selected)]) }
-                    .disabled(drives.isEmpty)
-                Button("Drive status") { execute(["status", String(selected)]) }
-                    .disabled(drives.isEmpty)
-                Button("Reset IEC bus…") { confirmsReset = true }
-            } label: {
-                toolbarLabel("Tools", icon: "slider.horizontal.3")
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
+            toolbarLabel("Tools", icon: "slider.horizontal.3")
+                .accessibilityHidden(true)
+                .overlay {
+                    ToolsMenuButton(entries: [
+                        .item("Use selected files…", enabled: canUseLooseFiles) { offerFiles(selectedLocalFiles) },
+                        .item("Review file types…", enabled: canUseLooseFiles) { openComposer(selectedLocalFiles) },
+                        .separator,
+                        .item("Clean drive head…", enabled: cleaningDrive != nil) { showsCleaning = true },
+                        .item("Format disk…", enabled: d64Drive != nil) { showsFormat = true },
+                        .separator,
+                        .item("Identify drive", enabled: !drives.isEmpty) { execute(["identify", String(selected)]) },
+                        .item("Drive status", enabled: !drives.isEmpty) { execute(["status", String(selected)]) },
+                        .item("Reset IEC bus…") { confirmsReset = true }
+                    ])
+                }
         }
         .buttonStyle(.plain)
         .disabled(busy)
         .padding(.vertical, 6)
         .overlay(alignment: .top) { Divider() }
+    }
+
+    private var canUseLooseFiles: Bool {
+        !selectedLocalFiles.isEmpty && !selectedLocalFiles.contains(where: isD64)
     }
 
     private func toolbarLabel(_ title: String, icon: String) -> some View {
@@ -490,45 +488,31 @@ struct MainView: View {
 
     private var macFiles: some View {
         VStack(alignment: .leading) {
+            Label("Mac files", systemImage: "folder")
+                .frame(height: 25)
             HStack {
-                Label("Mac files", systemImage: "folder")
-                Spacer()
-                Button {
-                    if let parentFolder { openFolder(parentFolder) }
-                } label: {
+                Text(folderError ?? folder.path).lineLimit(1).truncationMode(.middle)
+                    .font(.caption)
+                Spacer(minLength: 4)
+                Button { if let parentFolder { openFolder(parentFolder) } } label: {
                     Label("Up", systemImage: "arrow.up")
                 }
                 .disabled(parentFolder == nil)
                 .help("Open the parent folder")
-
-                Button("Choose folder…") {
-                    let panel = NSOpenPanel()
-                    panel.canChooseDirectories = true
-                    panel.canChooseFiles = false
-                    panel.directoryURL = folder
-                    if panel.runModal() == .OK, let chosen = panel.url {
-                        openFolder(chosen)
-                    }
-                }
+                Button("Choose folder…", action: chooseMacFolder)
             }
-            .frame(height: 25)
-            HStack {
-                Text(folderError ?? folder.path).lineLimit(1).truncationMode(.middle)
-                Spacer()
-                Button(selectedFiles == looseFiles ? "Clear selection" : "Select all files") {
-                    selectedFiles = selectedFiles == looseFiles ? [] : looseFiles
-                }
-                .disabled(looseFiles.isEmpty)
-                .help("Select loose files in this folder. Choose disk images individually.")
-            }
-            .font(.caption)
+            .controlSize(.small)
+            .padding(.trailing, 17)
             .frame(height: 22)
             List(files, id: \.self) { url in
                 if isFolder(url) {
                     Button { openFolder(url) } label: {
-                        Label(url.lastPathComponent, systemImage: "folder")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
+                        HStack(spacing: 8) {
+                            Color.clear.frame(width: 16, height: 1).accessibilityHidden(true)
+                            macFileLabel(url, icon: "folder")
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 } else {
@@ -542,11 +526,11 @@ struct MainView: View {
                                 selectedFiles.insert(url)
                             }
                         } label: {
-                            HStack {
+                            HStack(spacing: 8) {
                                 Image(systemName: selectedFiles.contains(url) ? "checkmark.square.fill" : "square")
                                     .foregroundStyle(selectedFiles.contains(url) ? Color.accentColor : Color.secondary)
-                                Label(url.lastPathComponent, systemImage: isD64(url) ? "opticaldisc" : "doc")
-                                    .lineLimit(1)
+                                    .frame(width: 16)
+                                macFileLabel(url, icon: isD64(url) ? "opticaldisc" : "doc")
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
@@ -566,25 +550,52 @@ struct MainView: View {
                 }
             }
             .frame(maxHeight: .infinity)
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
+            VStack(spacing: 2) {
+                HStack {
                     Text("\(selectedLocalFiles.count) selected")
+                    Spacer()
+                    Button(selectedFiles == looseFiles ? "Clear selection" : "Select all files") {
+                        selectedFiles = selectedFiles == looseFiles ? [] : looseFiles
+                    }
+                    .disabled(looseFiles.isEmpty)
+                    .help("Select loose files in this folder. Choose disk images individually.")
+                }
+                HStack {
                     if selectedBlocks > 0 {
                         Text(capacitySummary)
                             .foregroundStyle(selectedBlocks > (driveBlocks ?? D64.dataBlocks) ? Color.red : Color.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    if selectedLocalFiles.count == 1, let image = selectedLocalFiles.first, isD64(image) {
+                        Button("Write D64…") { prepareDiskWrite(image) }.disabled(d64Drive == nil)
+                    } else {
+                        Button("Use selected files…") { offerFiles(selectedLocalFiles) }
+                            .disabled(!canUseLooseFiles || selectedBlocks > D64.dataBlocks || selectedLocalFiles.count > 144)
                     }
                 }
-                .font(.caption)
-                Spacer()
-                if selectedLocalFiles.count == 1, let image = selectedLocalFiles.first, isD64(image) {
-                    Button("Write D64…") { prepareDiskWrite(image) }.disabled(d64Drive == nil)
-                } else if !selectedLocalFiles.isEmpty {
-                    Button("Use selected files…") { offerFiles(selectedLocalFiles) }
-                        .disabled(selectedBlocks > D64.dataBlocks || selectedLocalFiles.count > 144)
-                }
             }
+            .font(.caption)
+            .controlSize(.small)
+            .padding(.trailing, 17)
             .frame(height: 43)
         }
+    }
+
+    private func macFileLabel(_ url: URL, icon: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon).frame(width: 17)
+                .accessibilityHidden(true)
+            Text(url.lastPathComponent).lineLimit(1)
+        }
+    }
+
+    private func chooseMacFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.directoryURL = folder
+        if panel.runModal() == .OK, let chosen = panel.url { openFolder(chosen) }
     }
 
     private var capacitySummary: String {
