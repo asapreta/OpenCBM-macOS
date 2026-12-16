@@ -100,6 +100,10 @@ struct MainView: View {
     }
 
     private let panelFooterHeight: CGFloat = 54
+    private let panelHeaderHeight: CGFloat = 25
+    private let panelSubtitleHeight: CGFloat = 22
+    private let panelSpacing: CGFloat = 8
+    private let classicKeyHeight: CGFloat = 91
     var body: some View {
         VStack(spacing: 12) {
             HStack {
@@ -112,7 +116,7 @@ struct MainView: View {
                     .onChange(of: selected) { _ in directory = "No directory loaded." }
                 Spacer(); Picker("Theme", selection: $appearance) { ForEach(OpenCBMAppearance.options, id: \.self) { Text($0) } }.frame(width: 275)
             }.disabled(busy)
-            if !centerKeys && !rightKeys { diskToolbar(vertical: false) }
+            if !centerKeys && !rightKeys { diskToolbar() }
             if let operationTitle {
                 HStack {
                     Text(operationTitle)
@@ -186,7 +190,7 @@ struct MainView: View {
         if centerKeys {
             HStack(alignment: .top, spacing: 12) {
                 macFilePane.frame(minWidth: 300, maxWidth: .infinity)
-                diskToolbar(vertical: true)
+                sideKeyColumn
                 commodoreFiles.frame(minWidth: 300, maxWidth: .infinity)
             }
         } else {
@@ -196,9 +200,25 @@ struct MainView: View {
                 } trailing: {
                     commodoreFiles.frame(minWidth: 300)
                 }
-                if rightKeys { diskToolbar(vertical: true) }
+                if rightKeys { sideKeyColumn }
             }
         }
+    }
+
+    private var sideKeyColumn: some View {
+        GeometryReader { geometry in
+            let top = panelHeaderHeight + panelSubtitleHeight + 2 * panelSpacing
+            let bottom = panelFooterHeight + panelSpacing
+            let available = max(0, geometry.size.height - top - bottom)
+            let gap = min(4, available / 10)
+            let row = max(0, (available - 4 * gap) / 5)
+            let keyHeight = min(classicKeyHeight * 0.8, row / 0.75)
+
+            diskToolbar(sideKeyHeight: keyHeight, keySpacing: gap)
+                .frame(width: geometry.size.width, height: available, alignment: .center)
+                .padding(.top, top)
+        }
+        .frame(width: 112)
     }
 
     private var macFilePane: some View {
@@ -208,7 +228,7 @@ struct MainView: View {
     private var brandLogo: some View {
         GeometryReader { geometry in
             if let image = bundledArtwork("opencbm-logo", extension: "webp") {
-                let width = min(730, geometry.size.width / 0.94)
+                let width = min(730, geometry.size.width / 0.94) * 0.8
                 Image(nsImage: image)
                     .resizable()
                     .frame(width: width, height: width * 756 / 1344)
@@ -219,7 +239,7 @@ struct MainView: View {
                     .frame(maxHeight: .infinity, alignment: .leading)
             }
         }
-        .frame(height: 194)
+        .frame(height: 155.2)
         .clipped()
     }
 
@@ -231,7 +251,7 @@ struct MainView: View {
                     .frame(width: 9, height: 9)
                 Text(failed ? "Operation failed" : (drives.isEmpty ? "No drive detected" : "Drive detected"))
                 Spacer()
-                Text("0.2.8 development").foregroundStyle(.secondary)
+                Text("0.2.9 development").foregroundStyle(.secondary)
             }
             Text(adapter == "xu1541" ? "USB • XU1541" : "USB • XUM1541 / ZoomFloppy")
                 .foregroundStyle(.secondary)
@@ -256,29 +276,29 @@ struct MainView: View {
         )
     }
 
-    private func diskToolbar(vertical: Bool) -> some View {
-        let layout = vertical
-            ? AnyLayout(VStackLayout(spacing: 4))
-            : AnyLayout(HStackLayout(spacing: 8))
+    private func diskToolbar(sideKeyHeight: CGFloat? = nil, keySpacing: CGFloat = 4) -> some View {
+        let layout = sideKeyHeight == nil
+            ? AnyLayout(HStackLayout(spacing: 8))
+            : AnyLayout(VStackLayout(spacing: keySpacing))
         return layout {
             Button { execute(["detect"], detection: true) } label: {
-                toolbarLabel("Detect", icon: "arrow.clockwise", vertical: vertical)
+                toolbarLabel("Detect", icon: "arrow.clockwise", sideKeyHeight: sideKeyHeight)
             }
             Button { execute(["dir", String(selected)], listing: true) } label: {
-                toolbarLabel("Directory", icon: "list.bullet", vertical: vertical)
+                toolbarLabel("Directory", icon: "list.bullet", sideKeyHeight: sideKeyHeight)
             }
             .disabled(drives.isEmpty)
             Button(action: readDisk) {
-                toolbarLabel("Read disk", icon: "square.and.arrow.down", vertical: vertical)
+                toolbarLabel("Read disk", icon: "square.and.arrow.down", sideKeyHeight: sideKeyHeight)
             }
             .disabled(d64Drive == nil)
             .help("Read a 35-track D64 from a compatible drive at address 8–11")
             Button(action: chooseDiskToWrite) {
-                toolbarLabel("Write disk", icon: "square.and.arrow.up", vertical: vertical)
+                toolbarLabel("Write disk", icon: "square.and.arrow.up", sideKeyHeight: sideKeyHeight)
             }
             .disabled(d64Drive == nil)
             .help("Write a 35-track D64 to a compatible drive at address 8–11")
-            toolbarLabel("Tools", icon: "slider.horizontal.3", vertical: vertical)
+            toolbarLabel("Tools", icon: "slider.horizontal.3", sideKeyHeight: sideKeyHeight)
                 .accessibilityHidden(true)
                 .overlay {
                     ToolsMenuButton(entries: [
@@ -296,19 +316,21 @@ struct MainView: View {
         }
         .buttonStyle(.plain)
         .disabled(busy)
-        .padding(.vertical, 6)
-        .frame(width: vertical ? 104 : nil)
-        .overlay(alignment: .top) { if !vertical { Divider() } }
+        .padding(.vertical, sideKeyHeight == nil ? 6 : 0)
+        .overlay(alignment: .top) { if sideKeyHeight == nil { Divider() } }
     }
 
     private var canUseLooseFiles: Bool {
         !selectedLocalFiles.isEmpty && !selectedLocalFiles.contains(where: isD64)
     }
 
-    private func toolbarLabel(_ title: String, icon: String, vertical: Bool) -> some View {
+    private func toolbarLabel(_ title: String, icon: String, sideKeyHeight: CGFloat?) -> some View {
         Group {
             if classic, let artwork = bundledArtwork(title.lowercased().replacingOccurrences(of: " ", with: "-"), extension: "webp") {
-                Image(nsImage: artwork).resizable().scaledToFit().frame(height: vertical ? 59 : 91)
+                Image(nsImage: artwork).resizable().scaledToFit()
+                    .frame(height: sideKeyHeight ?? classicKeyHeight)
+                    .frame(height: sideKeyHeight.map { $0 * 0.75 } ?? classicKeyHeight)
+                    .clipped()
             } else {
                 VStack(spacing: 5) {
                     Image(systemName: icon).font(.system(size: 19, weight: .semibold))
@@ -400,9 +422,9 @@ struct MainView: View {
     }
 
     private var commodoreFiles: some View {
-        VStack(alignment: .leading) {
-            Label("Commodore directory", systemImage: "externaldrive").frame(height: 25)
-            Text("Drag Mac files here").font(.caption).foregroundStyle(.secondary).frame(height: 22)
+        VStack(alignment: .leading, spacing: panelSpacing) {
+            Label("Commodore directory", systemImage: "externaldrive").frame(height: panelHeaderHeight)
+            Text("Drag Mac files here").font(.caption).foregroundStyle(.secondary).frame(height: panelSubtitleHeight)
             Group {
                 if showDiskMosaic, let blockMapMode {
                     DiskBlockMap(mode: blockMapMode, processed: processedBlocks)
@@ -618,9 +640,9 @@ struct MainView: View {
     }
 
     private var macFiles: some View {
-        VStack(alignment: .leading) {
+        VStack(alignment: .leading, spacing: panelSpacing) {
             Label("Mac files", systemImage: "folder")
-                .frame(height: 25)
+                .frame(height: panelHeaderHeight)
             HStack {
                 Text(folderError ?? folder.path).lineLimit(1).truncationMode(.middle)
                     .font(.caption)
@@ -634,7 +656,7 @@ struct MainView: View {
             }
             .controlSize(.small)
             .padding(.trailing, 17)
-            .frame(height: 22)
+            .frame(height: panelSubtitleHeight)
             List(files, id: \.self) { url in
                 if isFolder(url) {
                     Button { openFolder(url) } label: {
