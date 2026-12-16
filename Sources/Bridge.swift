@@ -45,10 +45,30 @@ enum Bridge {
         return nil
     }
 
-    static func formatProgress(_ output: String) -> Double? {
+    static func processedDiskSectors(_ output: String) -> Int? {
+        for line in output.split(whereSeparator: \.isNewline).reversed() {
+            guard let percent = line.lastIndex(of: "%"), let colon = line.firstIndex(of: ":"),
+                  colon < percent,
+                  let track = Int(line[..<colon].trimmingCharacters(in: .whitespaces)),
+                  (1...35).contains(track) else { continue }
+            let fields = line[line.index(after: percent)...].split(separator: "/")
+            guard fields.count == 2,
+                  let count = Int(fields[0].trimmingCharacters(in: .whitespaces)),
+                  Int(fields[1].trimmingCharacters(in: .whitespaces)) == D64.blockCount,
+                  (0...D64.blockCount).contains(count) else { continue }
+            return count
+        }
+        return nil
+    }
+
+    static func formattedTracks(_ output: String) -> Int? {
         let tracks = output.split(whereSeparator: \.isNewline)
             .filter { $0.allSatisfy { $0 == "#" } }.map(\.count).max() ?? 0
-        return tracks == 0 ? nil : min(Double(tracks) / 35, 1)
+        return tracks == 0 ? nil : min(tracks, 35)
+    }
+
+    static func formatProgress(_ output: String) -> Double? {
+        formattedTracks(output).map { Double($0) / 35 }
     }
 
     static func driveCommandSucceeded(_ result: CommandResult) -> Bool {

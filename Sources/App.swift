@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 @main struct OpenCBMApp: App {
     @AppStorage("appearance") private var appearance = "System"
     var body: some Scene {
-        Window("OpenCBM", id: "main") { MainView(appearance: $appearance).preferredColorScheme(appearance == "Dark" ? .dark : (appearance == "System" ? nil : .light)).frame(minWidth: 860, minHeight: 600) }
+        Window("OpenCBM", id: "main") { MainView(appearance: $appearance).preferredColorScheme(appearance == "Dark" ? .dark : (appearance == "System" ? nil : .light)).frame(minWidth: 860, minHeight: 720) }
         .defaultSize(width: 1120, height: 760)
         Settings { Picker("Appearance", selection: $appearance) { ForEach(["System", "Light", "Dark", "1541 Classic"], id: \.self) { Text($0) } }.padding(30).frame(width: 360) }
     }
@@ -17,6 +17,8 @@ struct MainView: View {
     @State private var selected = 8
     @State private var operationTitle: String?
     @State private var operationProgress: Double?
+    @State private var blockMapMode: DiskBlockMap.Mode?
+    @State private var processedBlocks = 0
     @State private var dropTargeted = false
     @State private var showsFormat = false
     @State private var showsCleaning = false
@@ -101,8 +103,8 @@ struct MainView: View {
             } trailing: {
                 commodoreFiles.frame(minWidth: 300)
             }
-            GroupBox("Operation log") { ScrollView { Text(log).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(height: 85) }
-            HStack { Circle().fill(failed ? Color.red : (drives.isEmpty ? Color.gray : Color.green)).frame(width: 9, height: 9); Text(failed ? "Operation failed" : (drives.isEmpty ? "No drive detected" : "Drive detected")); Spacer(); Text("0.2.5 development").foregroundStyle(.secondary) }.font(.caption)
+            operationLog
+            HStack { Circle().fill(failed ? Color.red : (drives.isEmpty ? Color.gray : Color.green)).frame(width: 9, height: 9); Text(failed ? "Operation failed" : (drives.isEmpty ? "No drive detected" : "Drive detected")); Spacer(); Text("0.2.6 development").foregroundStyle(.secondary) }.font(.caption)
         }
         .padding(18)
         .background(panelBackground)
@@ -155,6 +157,22 @@ struct MainView: View {
             Text("This resets all devices on the selected adapter’s IEC bus. Save any work on connected devices first.")
         }
     }
+    private var operationLog: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Operation Log").font(.caption.weight(.semibold))
+            ScrollView {
+                Text(log).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: 85)
+        }
+        .padding(10)
+        .background(
+            Color.white.opacity(colorScheme == .dark ? 0.075 : (classic ? 0.26 : 0.35)),
+            in: RoundedRectangle(cornerRadius: 8)
+        )
+    }
+
     private var diskToolbar: some View {
         HStack {
             Button { execute(["detect"], detection: true) } label: {
@@ -261,12 +279,17 @@ struct MainView: View {
     private func transferDisk(drive: Int, adapter: String, imageToWrite: Data? = nil, destination: URL? = nil) {
         let writing = imageToWrite != nil
         let warning = writing ? "The floppy may have been partially overwritten." : nil
-        startOperation(writing ? "Writing disk…" : "Reading disk…", failureNote: warning) {
+        startOperation(writing ? "Writing disk…" : "Reading disk…", failureNote: warning, blockMap: writing ? .write : .read) {
             if writing { directory = "Read the directory again after writing." }
             let (result, data) = try await Bridge.transfer(
                 adapter: adapter, drive: drive, imageToWrite: imageToWrite
             ) { output in
-                if let progress = Bridge.diskProgress(output) { updateProgress(progress) }
+                if let sectors = Bridge.processedDiskSectors(output) {
+                    processedBlocks = max(processedBlocks, D64.dataBlocks(afterSectors: sectors))
+                    updateProgress(Double(sectors) / Double(D64.blockCount))
+                } else if let progress = Bridge.diskProgress(output) {
+                    updateProgress(progress)
+                }
             }
             guard Bridge.fullDiskCopied(result) else {
                 failed = true
@@ -274,6 +297,8 @@ struct MainView: View {
                 if let warning { log += "\n" + warning }
                 return
             }
+            processedBlocks = D64.dataBlocks
+            updateProgress(1)
             if let destination, let data {
                 try data.write(to: destination, options: .atomic)
                 log = "Read 683 blocks into \(destination.lastPathComponent)."
@@ -291,11 +316,17 @@ struct MainView: View {
         VStack(alignment: .leading) {
             Label("Commodore directory", systemImage: "externaldrive").frame(height: 25)
             Text("Drag Mac files here").font(.caption).foregroundStyle(.secondary).frame(height: 22)
-            ScrollView {
-                Text(directory).font(.system(.body, design: .monospaced))
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(12)
-                    .foregroundColor(classic ? Color(red: 0.75, green: 0.69, blue: 0.98) : .primary)
-                    .textSelection(.enabled)
+            Group {
+                if let blockMapMode {
+                    DiskBlockMap(mode: blockMapMode, processed: processedBlocks)
+                } else {
+                    ScrollView {
+                        Text(directory).font(.system(.body, design: .monospaced))
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                            .foregroundColor(classic ? Color(red: 0.75, green: 0.69, blue: 0.98) : .primary)
+                            .textSelection(.enabled)
+                    }
+                }
             }
             .frame(maxHeight: .infinity)
             .background(classic ? Color(red: 0.24, green: 0.21, blue: 0.51) : Color(nsColor: .textBackgroundColor))
@@ -442,15 +473,20 @@ struct MainView: View {
 
     private func formatDisk(drive: Int, name: String, id: String) {
         let currentAdapter = adapter
-        startOperation("Formatting disk…", failureNote: "The floppy may have been partially formatted.") {
+        startOperation("Formatting disk…", failureNote: "The floppy may have been partially formatted.", blockMap: .format) {
             directory = "Read the directory again after formatting."
             let result = try await Bridge.run(
                 adapter: currentAdapter, arguments: ["--progress", "--verify", "--status", String(drive), "\(name),\(id)"],
                 tool: "cbmformat", timeout: 180
             ) { output in
-                if let progress = Bridge.formatProgress(output) { updateProgress(progress) }
+                if let tracks = Bridge.formattedTracks(output) {
+                    processedBlocks = max(processedBlocks, D64.dataBlocks(afterTracks: tracks))
+                    updateProgress(Double(tracks) / 35)
+                }
             }
             if Bridge.driveCommandSucceeded(result), Bridge.formatProgress(result.output) == 1 {
+                processedBlocks = D64.dataBlocks
+                updateProgress(1)
                 log = "Formatted 35 tracks on drive \(drive)."
                 await refreshDiskDirectory(adapter: currentAdapter, drive: drive)
             } else {
@@ -672,16 +708,19 @@ struct MainView: View {
     }
 
     private func startOperation(_ title: String, initialProgress: Double? = nil, failureNote: String? = nil,
-                                cancellable: Bool = true, action: @escaping @MainActor () async throws -> Void) {
+                                cancellable: Bool = true, blockMap: DiskBlockMap.Mode? = nil, action: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }
         operationTitle = title
         operationProgress = initialProgress
         canCancel = cancellable
+        blockMapMode = blockMap
+        processedBlocks = 0
         failed = false
         operation = Task { @MainActor in
             defer {
                 operationTitle = nil
                 operationProgress = nil
+                blockMapMode = nil
                 operation = nil
             }
             do {
