@@ -124,3 +124,10 @@ precondition(!Bridge.driveCommandSucceeded(CommandResult(status: 0, output: "35 
 precondition(!Bridge.driveCommandSucceeded(CommandResult(status: 0, output: "[Info] 00, OK,00,00\n[Warning] 63, FILE EXISTS,00,00\n")))
 precondition(D64.formatName("Árvore,1") == "ARVORE-1")
 print("Disk and format progress and drive status validation passed")
+
+precondition(D64.blocks(for: 0) == 1)
+precondition(D64.blocks(for: 254) == 1)
+precondition(D64.blocks(for: 255) == 2)
+precondition(D64.freeBlocks(in: "631 blocks free.\n00, OK,00,00\n") == 631)
+precondition(D64.freeBlocks(in: "0 BLOCKS FREE.") == 0)
+precondition(D64.freeBlocks(in: "74, DRIVE NOT READY,00,00") == nil)

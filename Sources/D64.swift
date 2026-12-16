@@ -47,6 +47,24 @@ enum D64Error: LocalizedError {
 }
 
 enum D64 {
+    static let payloadBytes = 254
+    static let dataBlocks = 664
+
+    static func blocks(for bytes: Int) -> Int {
+        max(1, bytes / payloadBytes + (bytes % payloadBytes == 0 ? 0 : 1))
+    }
+
+    static func freeBlocks(in directory: String) -> Int? {
+        for line in directory.split(whereSeparator: \.isNewline).reversed() {
+            let fields = line.lowercased().split(whereSeparator: \.isWhitespace)
+            guard fields.count == 3, fields[1] == "blocks",
+                  fields[2] == "free." || fields[2] == "free",
+                  let count = Int(fields[0]), (0...dataBlocks).contains(count) else { continue }
+            return count
+        }
+        return nil
+    }
+
     static let blockCount = 683
     static let imageSize = blockCount * 256
     private static let sectorsPerTrack = [0]
@@ -84,13 +102,13 @@ enum D64 {
         let kind: D64File.Kind
         let data: Data
 
-        var blocks: Int { max(1, (data.count + 253) / 254) }
+        var blocks: Int { D64.blocks(for: data.count) }
     }
 
     static func prepare(_ files: [D64File]) throws -> [PreparedFile] {
         guard !files.isEmpty else { throw D64Error.emptySelection }
         guard files.count <= 144 else { throw D64Error.tooManyFiles }
-        var remaining = 664
+        var remaining = dataBlocks
         var names = Set<String>()
         return try files.map { file in
             try Task.checkCancellation()

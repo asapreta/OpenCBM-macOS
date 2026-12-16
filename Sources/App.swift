@@ -30,6 +30,8 @@ struct MainView: View {
     @State private var log = "Ready to detect devices."
     @State private var folder = FileManager.default.homeDirectoryForCurrentUser
     @State private var files: [URL] = []
+    @State private var fileSizes: [URL: Int] = [:]
+    @Environment(\.colorScheme) private var colorScheme
     @State private var folderError: String?
     @State private var selectedFiles = Set<URL>()
     @State private var composer: [D64File]?
@@ -52,6 +54,13 @@ struct MainView: View {
     private var selectedLocalFiles: [URL] {
         files.filter { selectedFiles.contains($0) && !isFolder($0) }
     }
+    private var looseFiles: Set<URL> { Set(fileSizes.keys.filter { !isD64($0) }) }
+    private var selectedBlocks: Int {
+        selectedLocalFiles.filter { !isD64($0) }.compactMap { fileSizes[$0] }
+            .reduce(0) { min(D64.dataBlocks + 1, $0 + D64.blocks(for: $1)) }
+    }
+    private var driveBlocks: Int? { d64Drive == nil ? nil : D64.freeBlocks(in: directory) }
+
     var classic: Bool { appearance == "1541 Classic" }
     var beige: Color { Color(red: 0.91, green: 0.87, blue: 0.80) }
     var body: some View {
@@ -59,7 +68,7 @@ struct MainView: View {
             HStack {
                 VStack(alignment: .leading) { Text("OpenCBM").font(.system(size: 34, weight: .bold, design: classic ? .monospaced : .default)); Text(classic ? "1541 CLASSIC" : "Commodore disk management").font(.headline); Text("USB • XUM1541 / XU1541").foregroundStyle(.secondary) }
                 Spacer()
-                if classic { DriveArt(connected: !drives.isEmpty, active: busy, failed: failed).frame(width: 310, height: 130) }
+                DriveArt(model: drives.first { $0.id == selected }?.name, active: busy, failed: failed).frame(width: 310, height: 130)
             }
             HStack {
                 Picker("Adapter", selection: $adapter) { Text("XUM1541 / ZoomFloppy").tag("xum1541"); Text("XU1541").tag("xu1541") }.onChange(of: adapter) { _ in drives = []; directory = "Detect devices first." }
@@ -82,11 +91,11 @@ struct MainView: View {
                 }
             }
             HSplitView {
-                macFiles.frame(minWidth: 300)
+                macFiles.frame(minWidth: 300).disabled(busy).allowsHitTesting(!busy)
                 commodoreFiles.frame(minWidth: 300)
             }
             GroupBox("Operation log") { ScrollView { Text(log).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(height: 85) }
-            HStack { Circle().fill(failed ? Color.red : (drives.isEmpty ? Color.gray : Color.green)).frame(width: 9, height: 9); Text(failed ? "Operation failed" : (drives.isEmpty ? "No drive detected" : "Drive detected")); Spacer(); Text("0.2.2 development").foregroundStyle(.secondary) }.font(.caption)
+            HStack { Circle().fill(failed ? Color.red : (drives.isEmpty ? Color.gray : Color.green)).frame(width: 9, height: 9); Text(failed ? "Operation failed" : (drives.isEmpty ? "No drive detected" : "Drive detected")); Spacer(); Text("0.2.3 development").foregroundStyle(.secondary) }.font(.caption)
         }
         .padding(18)
         .background(classic ? beige : Color(nsColor: .windowBackgroundColor))
@@ -187,12 +196,29 @@ struct MainView: View {
     }
 
     private func toolbarLabel(_ title: String, icon: String) -> some View {
-        VStack(spacing: 5) {
-            Image(systemName: icon).font(.system(size: 17))
-            Text(title).font(.caption)
+        Group {
+            if classic, let artwork = bundledArtwork(title.lowercased().replacingOccurrences(of: " ", with: "-"), extension: "webp") {
+                Image(nsImage: artwork).resizable().scaledToFit().frame(height: 91)
+            } else {
+                VStack(spacing: 5) {
+                    Image(systemName: icon).font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                    Text(title).font(.callout.weight(.semibold))
+                }
+                .frame(maxWidth: .infinity, minHeight: 68)
+                .background(
+                    LinearGradient(colors: [
+                        Color.accentColor.opacity(colorScheme == .dark ? 0.20 : 0.12),
+                        Color(nsColor: .controlBackgroundColor)
+                    ], startPoint: .top, endPoint: .bottom),
+                    in: RoundedRectangle(cornerRadius: 10)
+                )
+                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.accentColor.opacity(0.28)) }
+            }
         }
-        .frame(maxWidth: .infinity, minHeight: 44)
+        .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
+        .accessibilityLabel(title)
     }
 
     private func readDisk() {
@@ -258,13 +284,15 @@ struct MainView: View {
 
     private var commodoreFiles: some View {
         VStack(alignment: .leading) {
-            Label("Commodore directory", systemImage: "externaldrive")
+            Label("Commodore directory", systemImage: "externaldrive").frame(height: 25)
+            Text("Drag Mac files here").font(.caption).foregroundStyle(.secondary).frame(height: 22)
             ScrollView {
                 Text(directory).font(.system(.body, design: .monospaced))
                     .frame(maxWidth: .infinity, alignment: .leading).padding(12)
                     .foregroundColor(classic ? Color(red: 0.75, green: 0.69, blue: 0.98) : .primary)
                     .textSelection(.enabled)
             }
+            .frame(maxHeight: .infinity)
             .background(classic ? Color(red: 0.24, green: 0.21, blue: 0.51) : Color(nsColor: .textBackgroundColor))
             .cornerRadius(6)
             .overlay {
@@ -274,8 +302,15 @@ struct MainView: View {
                 }
             }
             .onDrop(of: [UTType.json.identifier], isTargeted: $dropTargeted, perform: acceptDrop)
-            Text("Drag Mac files here to choose what to do with them.")
-                .font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                if let driveBlocks {
+                    Text("Floppy free: \(driveBlocks * D64.payloadBytes) bytes")
+                } else {
+                    Text(d64Drive == nil ? "No compatible drive selected" : "Read Directory for free space")
+                }
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, minHeight: 43, maxHeight: 43, alignment: .topLeading)
         }
         .confirmationDialog("Use selected files", isPresented: Binding(
             get: { pendingFiles != nil },
@@ -369,6 +404,19 @@ struct MainView: View {
         let currentAdapter = adapter
         startOperation("Copying files…", initialProgress: 0,
                        failureNote: "Files copied before the interruption remain on the floppy.") {
+            let listing = try await Bridge.run(adapter: currentAdapter, arguments: ["dir", String(drive.id)])
+            guard listing.status == 0, let free = D64.freeBlocks(in: listing.output) else {
+                failed = true
+                log = "Could not read the free space on drive \(drive.id).\n" + listing.output
+                return
+            }
+            directory = listing.output
+            let required = files.reduce(0) { $0 + $1.blocks }
+            guard required <= free else {
+                failed = true
+                log = "Not enough space: \(required) blocks needed, \(free) free."
+                return
+            }
             directory = "Read the directory again after copying files."
             for (index, file) in files.enumerated() {
                 try Task.checkCancellation()
@@ -463,43 +511,88 @@ struct MainView: View {
                     }
                 }
             }
-            Text(folder.path).font(.caption).lineLimit(1).truncationMode(.middle)
-            if let folderError {
-                Text(folderError).font(.caption).foregroundStyle(.secondary)
+            .frame(height: 25)
+            HStack {
+                Text(folderError ?? folder.path).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                Button(selectedFiles == looseFiles ? "Clear selection" : "Select all files") {
+                    selectedFiles = selectedFiles == looseFiles ? [] : looseFiles
+                }
+                .disabled(looseFiles.isEmpty)
+                .help("Select loose files in this folder. Choose disk images individually.")
             }
-            List(files, id: \.self, selection: $selectedFiles) { url in
+            .font(.caption)
+            .frame(height: 22)
+            List(files, id: \.self) { url in
                 if isFolder(url) {
-                    Button {
-                        openFolder(url)
-                    } label: {
+                    Button { openFolder(url) } label: {
                         Label(url.lastPathComponent, systemImage: "folder")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 } else {
-                    Label(url.lastPathComponent, systemImage: isD64(url) ? "opticaldisc" : "doc")
-                        .tag(url)
-                        .onDrag {
-                            let urls = selectedFiles.contains(url) ? selectedLocalFiles : [url]
-                            let data = (try? JSONEncoder().encode(urls)) ?? Data()
-                            return NSItemProvider(item: data as NSData, typeIdentifier: UTType.json.identifier)
+                    HStack(spacing: 8) {
+                        Button {
+                            guard !busy else { return }
+                            if selectedFiles.contains(url) { selectedFiles.remove(url) }
+                            else if isD64(url) { selectedFiles = [url] }
+                            else {
+                                selectedFiles = Set(selectedFiles.filter { !isD64($0) })
+                                selectedFiles.insert(url)
+                            }
+                        } label: {
+                            HStack {
+                                Image(systemName: selectedFiles.contains(url) ? "checkmark.square.fill" : "square")
+                                    .foregroundStyle(selectedFiles.contains(url) ? Color.accentColor : Color.secondary)
+                                Label(url.lastPathComponent, systemImage: isD64(url) ? "opticaldisc" : "doc")
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selectedFiles.contains(url) ? .isSelected : [])
+                        Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
+                            .padding(.horizontal, 4).contentShape(Rectangle())
+                            .help("Drag this file or the selected files")
+                            .onDrag {
+                                let urls = selectedFiles.contains(url) ? selectedLocalFiles : [url]
+                                let data = (try? JSONEncoder().encode(urls)) ?? Data()
+                                return NSItemProvider(item: data as NSData, typeIdentifier: UTType.json.identifier)
+                            }
+                    }
+                    .listRowBackground(selectedFiles.contains(url) ? Color.accentColor.opacity(0.13) : Color.clear)
                 }
             }
-            if !selectedLocalFiles.isEmpty {
-                HStack {
-                    Text("\(selectedLocalFiles.count) selected").font(.caption)
-                    Spacer()
-                    if selectedLocalFiles.count == 1, let image = selectedLocalFiles.first, isD64(image) {
-                        Button("Write D64…") { prepareDiskWrite(image) }.disabled(d64Drive == nil)
-                    } else if !selectedLocalFiles.contains(where: isD64) {
-                        Button("Use selected files…") { offerFiles(selectedLocalFiles) }
-                    } else {
-                        Text("Select one D64 or loose files.").font(.caption).foregroundStyle(.secondary)
+            .frame(maxHeight: .infinity)
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(selectedLocalFiles.count) selected")
+                    if selectedBlocks > 0 {
+                        Text(capacitySummary)
+                            .foregroundStyle(selectedBlocks > (driveBlocks ?? D64.dataBlocks) ? Color.red : Color.secondary)
                     }
                 }
-                .disabled(busy)
+                .font(.caption)
+                Spacer()
+                if selectedLocalFiles.count == 1, let image = selectedLocalFiles.first, isD64(image) {
+                    Button("Write D64…") { prepareDiskWrite(image) }.disabled(d64Drive == nil)
+                } else if !selectedLocalFiles.isEmpty {
+                    Button("Use selected files…") { offerFiles(selectedLocalFiles) }
+                        .disabled(selectedBlocks > D64.dataBlocks || selectedLocalFiles.count > 144)
+                }
             }
+            .frame(height: 43)
         }
+    }
+
+    private var capacitySummary: String {
+        let available = driveBlocks ?? D64.dataBlocks
+        let remaining = available - selectedBlocks
+        let target = driveBlocks == nil ? "D64" : "Floppy"
+        let bytes = abs(remaining) * D64.payloadBytes
+        return remaining < 0 ? "\(target): \(bytes) bytes over" : "\(target): \(bytes) bytes left"
     }
 
     private func isFolder(_ url: URL) -> Bool {
@@ -511,12 +604,18 @@ struct MainView: View {
     private func openFolder(_ url: URL) {
         do {
             let entries = try FileManager.default.contentsOfDirectory(
-                at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+                at: url, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey], options: [.skipsHiddenFiles]
             )
             files = entries.sorted {
                 $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
             }
+            fileSizes = Dictionary(uniqueKeysWithValues: entries.compactMap { entry in
+                guard let values = try? entry.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+                      values.isRegularFile == true, let size = values.fileSize else { return nil }
+                return (entry, size)
+            })
             if folder != url { selectedFiles.removeAll() }
+            else { selectedFiles.formIntersection(fileSizes.keys) }
             folder = url
             folderError = nil
         } catch {
@@ -581,20 +680,45 @@ struct MainView: View {
     }
 
 }
+private func bundledArtwork(_ name: String, extension fileExtension: String) -> NSImage? {
+    guard let url = Bundle.main.url(forResource: name, withExtension: fileExtension) else { return nil }
+    return NSImage(contentsOf: url)
+}
+
 struct DriveArt: View {
-    let connected: Bool; let active: Bool; let failed: Bool
+    let model: String?
+    let active: Bool
+    let failed: Bool
+
+    private var secondGeneration: Bool { model?.contains("1541-II") == true }
+
     var body: some View {
         TimelineView(.animation(minimumInterval: 0.05, paused: !active && !failed)) { context in
-            GeometryReader { g in
-                let scale = min(g.size.width / 1344, g.size.height / 756)
-                let w = 1344 * scale; let h = 756 * scale
+            GeometryReader { geometry in
+                let scale = min(geometry.size.width / 1344, geometry.size.height / 756)
+                let w = 1344 * scale
+                let h = 756 * scale
+                let lit = (active || failed) && Int(context.date.timeIntervalSinceReferenceDate * (failed ? 4 : 7)) % 2 == 0
                 ZStack {
-                    if let url = Bundle.main.resourceURL?.appendingPathComponent("1541.png"), let image = NSImage(contentsOf: url) { Image(nsImage: image).resizable().frame(width: w, height: h) }
-                    Circle().fill(connected ? Color.green.opacity(0.12) : Color(red: 0.09, green: 0.19, blue: 0.08)).frame(width: 31 * scale).position(x: 153 * scale, y: 519 * scale)
-                    let lit = (active || failed) && Int(context.date.timeIntervalSinceReferenceDate * (failed ? 4 : 7)) % 2 == 0
-                    Circle().fill(lit ? Color.red.opacity(0.12) : Color(red: 0.22, green: 0.06, blue: 0.04)).frame(width: 31 * scale).position(x: 365 * scale, y: 519 * scale)
-                }.frame(width: w, height: h).position(x: g.size.width / 2, y: g.size.height / 2)
+                    if let image = secondGeneration ? bundledArtwork("1541-II", extension: "webp")
+                        : bundledArtwork("1541", extension: "png") {
+                        Image(nsImage: image).resizable().frame(width: w, height: h)
+                    }
+                    indicator(color: .green, on: model != nil, scale: scale)
+                        .position(x: (secondGeneration ? 144 : 153) * scale, y: (secondGeneration ? 436 : 519) * scale)
+                    indicator(color: .red, on: lit, scale: scale)
+                        .position(x: (secondGeneration ? 144 : 365) * scale, y: (secondGeneration ? 467 : 519) * scale)
+                }
+                .frame(width: w, height: h)
+                .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
             }
-        }.accessibilityLabel("1541 illustration; virtual drive indicators")
+        }
+        .accessibilityLabel(secondGeneration ? "1541-II illustration" : "1541 illustration")
+    }
+
+    private func indicator(color: Color, on: Bool, scale: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: (secondGeneration ? 4 : 17) * scale)
+            .fill(on ? color.opacity(0.12) : .black.opacity(0.73))
+            .frame(width: (secondGeneration ? 42 : 31) * scale, height: (secondGeneration ? 13 : 31) * scale)
     }
 }

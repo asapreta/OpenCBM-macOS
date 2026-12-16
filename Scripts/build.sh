@@ -11,7 +11,7 @@ for arch in arm64 x86_64; do
     -parse-as-library Sources/*.swift -o "build/OpenCBM-$arch"
 done
 lipo -create build/OpenCBM-arm64 build/OpenCBM-x86_64 -output "$app/Contents/MacOS/OpenCBM"
-cp Resources/1541.png "$resources/"
+cp Resources/1541.png Resources/*.webp "$resources/"
 cp Resources/Info.plist "$app/Contents/"
 
 if [[ "${BUNDLE_ENGINE:-0}" == 1 ]]; then
