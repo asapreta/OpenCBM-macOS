@@ -2,6 +2,16 @@
 
 Native SwiftUI front end for the XUM1541 (including ZoomFloppy) and XU1541 USB adapters. The deployment target is macOS 13. The app offers Light, Dark and 1541 Classic themes, plus a setting that follows the system. The 1541 illustration uses virtual LEDs to indicate detection, activity and errors.
 
+[Download OpenCBM v0.2.11 (Universal 2)](https://github.com/asapreta/OpenCBM-macOS/releases/tag/v0.2.11)
+
+## Screenshots
+
+![Formatting a disk on a Commodore 1541-II. The disk mosaic and progress bar are visible in 1541 Classic Right Keys.](docs/screenshots/formatting-1541-ii.webp)
+
+| Dark | 1541 Classic · Center Keys |
+| --- | --- |
+| <img src="docs/screenshots/dark.webp" alt="OpenCBM in the Dark theme" width="390"> | <img src="docs/screenshots/classic-center-keys.webp" alt="OpenCBM with Classic keys between the file panes" width="390"> |
+
 ## Development build
 
 Download the `OpenCBM-Universal-2` artifact from the [GitHub Actions run](https://github.com/asapreta/OpenCBM-macOS/actions). Extract the archive and open `OpenCBM.app` in Finder. The bundled build contains the native OpenCBM executables, USB plugins and libusb. It generates its adapter configuration in a private temporary directory for each operation. Homebrew supplies two build tools to CI. Opening and using the bundled app does not require Homebrew or Terminal. GitHub development builds use an ad-hoc signature. A distribution build still needs Developer ID signing and notarization.
