@@ -119,20 +119,8 @@ struct MainView: View {
                 Spacer(); Picker("Theme", selection: $appearance) { ForEach(OpenCBMAppearance.options, id: \.self) { Text($0) } }.frame(width: 275)
             }.disabled(busy)
             if !centerKeys && !rightKeys { diskToolbar() }
-            if let operationTitle {
-                HStack {
-                    Text(operationTitle)
-                    if let operationProgress {
-                        ProgressView(value: operationProgress).progressViewStyle(.linear)
-                        Text(operationProgress, format: .percent.precision(.fractionLength(0)))
-                            .monospacedDigit()
-                    } else {
-                        ProgressView().progressViewStyle(.linear)
-                    }
-                    if canCancel { Button("Cancel") { operation?.cancel() } }
-                }
-            }
             mainFilePanes
+            operationProgressRow
             operationLog
             statusFooter
         }
@@ -260,13 +248,35 @@ struct MainView: View {
                     .frame(width: 9, height: 9)
                 Text(failed ? "Operation failed" : (drives.isEmpty ? "No drive detected" : "Drive detected"))
                 Spacer()
-                Text("0.2.10 development").foregroundStyle(.secondary)
+                Text("0.2.11 development").foregroundStyle(.secondary)
             }
             Text(adapter == "xu1541" ? "USB • XU1541" : "USB • XUM1541 / ZoomFloppy")
                 .foregroundStyle(.secondary)
                 .help("Selected USB adapter")
         }
         .font(.caption)
+    }
+
+    private var operationProgressRow: some View {
+        Group {
+            if let operationTitle {
+                HStack {
+                    Text(operationTitle).lineLimit(1)
+                    if let operationProgress {
+                        ProgressView(value: operationProgress).progressViewStyle(.linear)
+                        Text(operationProgress, format: .percent.precision(.fractionLength(0)))
+                            .monospacedDigit()
+                    } else {
+                        ProgressView().progressViewStyle(.linear)
+                    }
+                    if canCancel { Button("Cancel") { operation?.cancel() } }
+                }
+            } else {
+                Color.clear.accessibilityHidden(true)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 24)
     }
 
     private var operationLog: some View {
