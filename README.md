@@ -1,5 +1,7 @@
 # OpenCBM for macOS
 
+[English](README.md) · [Português (Brasil)](README.pt-BR.md)
+
 Native SwiftUI front end for the XUM1541 (including ZoomFloppy) and XU1541 USB adapters. The deployment target is macOS 13. The app offers Light, Dark and 1541 Classic themes, plus a setting that follows the system. The 1541 illustration uses virtual LEDs to indicate detection, activity and errors.
 
 [Download OpenCBM v0.2.11 (Universal 2)](https://github.com/asapreta/OpenCBM-macOS/releases/tag/v0.2.11)
