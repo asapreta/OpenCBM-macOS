@@ -51,11 +51,13 @@ enum Bridge {
                   colon < percent,
                   let track = Int(line[..<colon].trimmingCharacters(in: .whitespaces)),
                   (1...35).contains(track) else { continue }
-            let fields = line[line.index(after: percent)...].split(separator: "/")
-            guard fields.count == 2,
+            let suffix = line.suffix(from: line.index(after: percent))
+            let fields = suffix.split(separator: "/")
+            guard fields.count == 2 else { continue }
+            let total = Int(fields[1].trimmingCharacters(in: .whitespaces))
+            guard total == D64.blockCount,
                   let count = Int(fields[0].trimmingCharacters(in: .whitespaces)),
-                  Int(fields[1].trimmingCharacters(in: .whitespaces)) == D64.blockCount,
-                  (0...D64.blockCount).contains(count) else { continue }
+                  count >= 0 && count <= D64.blockCount else { continue }
             return count
         }
         return nil

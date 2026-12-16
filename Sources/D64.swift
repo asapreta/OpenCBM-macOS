@@ -70,16 +70,16 @@ enum D64 {
     private static let sectorsPerTrack = [0]
         + Array(repeating: 21, count: 17) + Array(repeating: 19, count: 7)
         + Array(repeating: 18, count: 6) + Array(repeating: 17, count: 5)
-    static func dataBlocks(afterSectors processed: Int) -> Int {
+    static func processedDataBlocks(afterSectors processed: Int) -> Int {
         let processed = min(max(processed, 0), blockCount)
         let directoryStart = sectorsPerTrack.prefix(18).reduce(0, +)
         let directorySectors = min(max(processed - directoryStart, 0), sectorsPerTrack[18])
         return processed - directorySectors
     }
 
-    static func dataBlocks(afterTracks tracks: Int) -> Int {
+    static func processedDataBlocks(afterTracks tracks: Int) -> Int {
         let tracks = min(max(tracks, 0), 35)
-        return dataBlocks(afterSectors: sectorsPerTrack.prefix(tracks + 1).reduce(0, +))
+        return processedDataBlocks(afterSectors: sectorsPerTrack.prefix(tracks + 1).reduce(0, +))
     }
 
     private static let trackStarts = sectorsPerTrack.reduce(into: [0]) { offsets, count in

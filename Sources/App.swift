@@ -285,7 +285,7 @@ struct MainView: View {
                 adapter: adapter, drive: drive, imageToWrite: imageToWrite
             ) { output in
                 if let sectors = Bridge.processedDiskSectors(output) {
-                    processedBlocks = max(processedBlocks, D64.dataBlocks(afterSectors: sectors))
+                    processedBlocks = max(processedBlocks, D64.processedDataBlocks(afterSectors: sectors))
                     updateProgress(Double(sectors) / Double(D64.blockCount))
                 } else if let progress = Bridge.diskProgress(output) {
                     updateProgress(progress)
@@ -480,7 +480,7 @@ struct MainView: View {
                 tool: "cbmformat", timeout: 180
             ) { output in
                 if let tracks = Bridge.formattedTracks(output) {
-                    processedBlocks = max(processedBlocks, D64.dataBlocks(afterTracks: tracks))
+                    processedBlocks = max(processedBlocks, D64.processedDataBlocks(afterTracks: tracks))
                     updateProgress(Double(tracks) / 35)
                 }
             }
