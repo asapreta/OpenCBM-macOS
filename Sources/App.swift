@@ -62,7 +62,13 @@ struct MainView: View {
     private var driveBlocks: Int? { d64Drive == nil ? nil : D64.freeBlocks(in: directory) }
 
     var classic: Bool { appearance == "1541 Classic" }
-    var beige: Color { Color(red: 0.91, green: 0.87, blue: 0.80) }
+    private var panelBackground: Color {
+        if classic { return Color(red: 0.76, green: 0.73, blue: 0.66) }
+        if colorScheme == .light { return Color(white: 0.86) }
+        return Color(nsColor: .windowBackgroundColor)
+    }
+
+    private let panelFooterHeight: CGFloat = 54
     var body: some View {
         VStack(spacing: 12) {
             HStack {
@@ -90,15 +96,16 @@ struct MainView: View {
                     if canCancel { Button("Cancel") { operation?.cancel() } }
                 }
             }
-            HSplitView {
+            FilePaneSplit {
                 macFiles.frame(minWidth: 300).disabled(busy).allowsHitTesting(!busy)
+            } trailing: {
                 commodoreFiles.frame(minWidth: 300)
             }
             GroupBox("Operation log") { ScrollView { Text(log).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(height: 85) }
-            HStack { Circle().fill(failed ? Color.red : (drives.isEmpty ? Color.gray : Color.green)).frame(width: 9, height: 9); Text(failed ? "Operation failed" : (drives.isEmpty ? "No drive detected" : "Drive detected")); Spacer(); Text("0.2.4 development").foregroundStyle(.secondary) }.font(.caption)
+            HStack { Circle().fill(failed ? Color.red : (drives.isEmpty ? Color.gray : Color.green)).frame(width: 9, height: 9); Text(failed ? "Operation failed" : (drives.isEmpty ? "No drive detected" : "Drive detected")); Spacer(); Text("0.2.5 development").foregroundStyle(.secondary) }.font(.caption)
         }
         .padding(18)
-        .background(classic ? beige : Color(nsColor: .windowBackgroundColor))
+        .background(panelBackground)
         .onAppear { openFolder(folder) }
         .onDisappear { operation?.cancel() }
         .sheet(isPresented: Binding(
@@ -308,7 +315,7 @@ struct MainView: View {
                 }
             }
             .font(.caption).foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, minHeight: 43, maxHeight: 43, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: panelFooterHeight, maxHeight: panelFooterHeight, alignment: .topLeading)
         }
         .confirmationDialog("Use selected files", isPresented: Binding(
             get: { pendingFiles != nil },
@@ -550,7 +557,7 @@ struct MainView: View {
                 }
             }
             .frame(maxHeight: .infinity)
-            VStack(spacing: 2) {
+            VStack(spacing: 9) {
                 HStack {
                     Text("\(selectedLocalFiles.count) selected")
                     Spacer()
@@ -578,7 +585,7 @@ struct MainView: View {
             .font(.caption)
             .controlSize(.small)
             .padding(.trailing, 17)
-            .frame(height: 43)
+            .frame(height: panelFooterHeight, alignment: .top)
         }
     }
 
