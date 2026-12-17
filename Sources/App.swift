@@ -275,7 +275,7 @@ struct MainView: View {
                     .frame(width: 9, height: 9)
                 Text(failed ? "Operation failed" : (drives.isEmpty ? "No drive detected" : "Drive detected"))
                 Spacer()
-                Text("0.2.14 development").foregroundStyle(.secondary)
+                Text("0.2.15 development").foregroundStyle(.secondary)
             }
             Text(adapter == "xu1541" ? "USB • XU1541" : "USB • XUM1541 / ZoomFloppy")
                 .foregroundStyle(.secondary)

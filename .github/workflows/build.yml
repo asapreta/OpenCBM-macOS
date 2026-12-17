@@ -1,7 +1,7 @@
-name: Verify OpenCBM v0.2.14 Universal 2
+name: Verify OpenCBM v0.2.15 Universal 2
 on:
   push:
-    branches: [ci/verify-v0.2.14]
+    branches: [ci/verify-v0.2.15]
 permissions:
   contents: read
 jobs:
@@ -39,9 +39,14 @@ jobs:
           done
           codesign --force --sign - build/OpenCBM.app
           codesign --verify --deep --strict build/OpenCBM.app
-          ditto -c -k --keepParent build/OpenCBM.app build/OpenCBM.zip
+          icon=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' build/OpenCBM.app/Contents/Info.plist)
+          test -s "$target/$icon.icns"
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/OpenCBM.app/Contents/Info.plist)
+          archive="OpenCBM-v$version-Universal-2"
+          ditto -c -k --keepParent build/OpenCBM.app "build/$archive.zip"
+          echo "ARCHIVE_NAME=$archive" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenCBM-Universal-2
-          path: build/OpenCBM.zip
+          name: ${{ env.ARCHIVE_NAME }}
+          path: build/${{ env.ARCHIVE_NAME }}.zip
           if-no-files-found: error
