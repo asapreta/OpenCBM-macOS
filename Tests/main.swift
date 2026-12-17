@@ -195,3 +195,14 @@ precondition(D64.freeBlocks(in: floppyDirectory.text) == 657)
 let duplicateListing = CommodoreDirectory(raw: Data("1 \"A\" PRG\n1 \"A\" SEQ\n".utf8))
 precondition(duplicateListing.entries.allSatisfy { !duplicateListing.canCopy($0) })
 print("Commodore directory selection, PETSCII filenames and export eligibility passed")
+
+let emptyImage = try D64.createEmpty(name: "BLANK")
+precondition(emptyImage.count == D64.imageSize)
+let emptyDirectory = try D64.Image(data: emptyImage).listing
+precondition(emptyDirectory.heading == "BLANK  00 2A" && emptyDirectory.entries.isEmpty)
+for name in ["demo.PRG", "notes.txt", "1!demo", "2!!demo", "demo.d6z", "game.CRT"] {
+    precondition(D64.allowsLooseSelection(URL(fileURLWithPath: name)))
+}
+for name in ["demo.D64", "demo.d71", "demo.d81", "demo.t64", "photo.png", "readme"] {
+    precondition(!D64.allowsLooseSelection(URL(fileURLWithPath: name)))
+}

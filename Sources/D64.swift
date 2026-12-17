@@ -50,6 +50,19 @@ enum D64Error: LocalizedError {
 }
 
 enum D64 {
+    private static let looseExtensions: Set<String> = [
+        "crt", "bin", "prg", "seq", "usr", "rel", "p00", "s00", "r00", "u00", "cvt",
+        "lnx", "arc", "ark", "sda", "lha", "lzh", "sfx", "zip", "gz", "7z", "tar", "txt",
+        "sid", "psid", "rsid", "kla", "koa", "koala", "art", "ocp", "fli", "bfl", "hbm",
+        "pic", "cgx", "pet", "vsf", "m3u", "d6z", "g6z"
+    ]
+
+    static func allowsLooseSelection(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        if looseExtensions.contains(ext) { return true }
+        return ext.isEmpty && url.lastPathComponent.range(of: #"^[1-6]!{1,2}.+$"#, options: .regularExpression) != nil
+    }
+
     static let payloadBytes = 254
     static let dataBlocks = 664
 
@@ -259,7 +272,14 @@ enum D64 {
     }
 
     static func create(name: String, files: [D64File]) throws -> Data {
-        let prepared = try prepare(files)
+        try create(name: name, prepared: prepare(files))
+    }
+
+    static func createEmpty(name: String) throws -> Data {
+        try create(name: name, prepared: [])
+    }
+
+    private static func create(name: String, prepared: [PreparedFile]) throws -> Data {
         var image = [UInt8](repeating: 0, count: imageSize)
         let bamOffset = Sector(track: 18, number: 0).offset
         for track in 1...35 {
@@ -285,7 +305,7 @@ enum D64 {
         image.replaceSubrange((bamOffset + 0xA0)..<(bamOffset + 0xAB),
                               with: [0xA0, 0xA0, 0x30, 0x30, 0xA0, 0x32, 0x41, 0xA0, 0xA0, 0xA0, 0xA0])
 
-        let directoryCount = (files.count + 7) / 8
+        let directoryCount = max(1, (prepared.count + 7) / 8)
         for number in 1...directoryCount {
             let sector = Sector(track: 18, number: number)
             allocate(sector)

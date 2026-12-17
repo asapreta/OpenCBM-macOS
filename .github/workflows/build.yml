@@ -1,7 +1,7 @@
-name: Verify OpenCBM v0.2.13 Universal 2
+name: Verify OpenCBM v0.2.14 Universal 2
 on:
   push:
-    branches: [ci/verify-v0.2.13]
+    branches: [ci/verify-v0.2.14]
 permissions:
   contents: read
 jobs:

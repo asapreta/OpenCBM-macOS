@@ -148,3 +148,30 @@ struct FormatDiskSheet: View {
         .frame(width: 420)
     }
 }
+
+struct WriteDiskSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var format = false
+    @State private var verify = false
+    let name: String
+    let drive: Int
+    let write: (Bool, Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Write \(name) to drive \(drive)?").font(.headline)
+            Text("Insert an already formatted floppy, or choose to format it first. Writing replaces the contents of the floppy.")
+            Toggle("Format the floppy before writing", isOn: $format).toggleStyle(.checkbox)
+            Toggle("Verify the floppy after writing", isOn: $verify).toggleStyle(.checkbox)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(format ? "Erase, format and write" : "Overwrite floppy", role: .destructive) {
+                    write(format, verify)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+    }
+}

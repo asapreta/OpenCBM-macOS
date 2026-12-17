@@ -77,7 +77,8 @@ struct MainView: View {
         let image: D64.Image
     }
 
-    private struct DiskWrite {
+    private struct DiskWrite: Identifiable {
+        let id = UUID()
         let name: String
         let data: Data
         let drive: Int
@@ -92,12 +93,13 @@ struct MainView: View {
     }
 
     private var selectedLocalFiles: [URL] {
-        files.filter { selectedFiles.contains($0) && !isFolder($0) }
+        let allowed = looseFiles
+        return files.filter { selectedFiles.contains($0) && allowed.contains($0) }
     }
-    private var looseFiles: Set<URL> { Set(fileSizes.keys.filter { !isD64($0) }) }
+    private var looseFiles: Set<URL> { Set(fileSizes.keys.filter(D64.allowsLooseSelection)) }
     private var selectedBlocks: Int {
-        selectedLocalFiles.filter { !isD64($0) }.compactMap { fileSizes[$0] }
-            .reduce(0) { min(D64.dataBlocks + 1, $0 + D64.blocks(for: $1)) }
+        selectedLocalFiles.compactMap { fileSizes[$0] }
+            .reduce(0) { $0 + D64.blocks(for: $1) }
     }
     private var driveBlocks: Int? { d64Drive == nil ? nil : D64.freeBlocks(in: directory) }
 
@@ -169,17 +171,12 @@ struct MainView: View {
         } message: {
             Text("Remove the data floppy and insert a cleaning disk. Follow the cleaning kit’s instructions. The spindle will stop automatically.")
         }
-        .confirmationDialog("Overwrite the floppy disk?", isPresented: Binding(
-            get: { pendingWrite != nil },
-            set: { if !$0 { pendingWrite = nil } }
-        ), titleVisibility: .visible, presenting: pendingWrite) { write in
-            Button("Overwrite disk in drive \(write.drive)", role: .destructive) {
+        .sheet(item: $pendingWrite) { write in
+            WriteDiskSheet(name: write.name, drive: write.drive) { format, verify in
                 pendingWrite = nil
-                transferDisk(drive: write.drive, adapter: write.adapter, imageToWrite: write.data)
+                transferDisk(drive: write.drive, adapter: write.adapter, imageToWrite: write.data,
+                             formatFirst: format, verify: verify)
             }
-            Button("Cancel", role: .cancel) { pendingWrite = nil }
-        } message: { write in
-            Text("\(write.name) will replace the contents of the floppy in drive \(write.drive).")
         }
         .alert("Reset the IEC bus?", isPresented: $confirmsReset) {
             Button("Reset") { execute(["reset"], reset: true) }
@@ -278,7 +275,7 @@ struct MainView: View {
                     .frame(width: 9, height: 9)
                 Text(failed ? "Operation failed" : (drives.isEmpty ? "No drive detected" : "Drive detected"))
                 Spacer()
-                Text("0.2.13 development").foregroundStyle(.secondary)
+                Text("0.2.14 development").foregroundStyle(.secondary)
             }
             Text(adapter == "xu1541" ? "USB • XU1541" : "USB • XUM1541 / ZoomFloppy")
                 .foregroundStyle(.secondary)
@@ -351,6 +348,7 @@ struct MainView: View {
                 .accessibilityHidden(true)
                 .overlay {
                     ToolsMenuButton(entries: [
+                        .item("Create Empty .D64…") { saveFilesAsD64([]) },
                         .item("Load .D64 Image…") { loadD64Image() },
                         .item("Use selected files…", enabled: canUseLooseFiles) { offerFiles(selectedLocalFiles) },
                         .item("Review file types…", enabled: canUseLooseFiles) { openComposer(selectedLocalFiles) },
@@ -413,10 +411,6 @@ struct MainView: View {
 
     private func chooseDiskToWrite() {
         guard d64Drive != nil else { return }
-        if selectedLocalFiles.count == 1, let url = selectedLocalFiles.first, isD64(url) {
-            prepareDiskWrite(url)
-            return
-        }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [d64Type]
         panel.directoryURL = folder
@@ -435,11 +429,25 @@ struct MainView: View {
         }
     }
 
-    private func transferDisk(drive: Int, adapter: String, imageToWrite: Data? = nil, destination: URL? = nil) {
+    private func transferDisk(drive: Int, adapter: String, imageToWrite: Data? = nil, destination: URL? = nil,
+                              formatFirst: Bool = false, verify: Bool = false) {
         let writing = imageToWrite != nil
         let warning = writing ? "The floppy may have been partially overwritten." : nil
-        startOperation(writing ? "Writing disk…" : "Reading disk…", failureNote: warning, blockMap: writing ? .write : .read) {
+        let title = formatFirst ? "Formatting disk…" : (writing ? "Writing disk…" : "Reading disk…")
+        startOperation(title, failureNote: warning, blockMap: formatFirst ? .format : (writing ? .write : .read)) {
             if writing { clearDiskListing("Read the directory again after writing.") }
+            if formatFirst {
+                let format = try await runFormat(drive: drive, adapter: adapter, name: "NEW DISK", id: "00")
+                guard Bridge.driveCommandSucceeded(format), Bridge.formatProgress(format.output) == 1 else {
+                    failed = true
+                    log = "Formatting did not complete. The image was not written.\n" + format.output
+                    return
+                }
+                operationTitle = "Writing disk…"
+                blockMapMode = .write
+                processedBlocks = 0
+                operationProgress = 0
+            }
             let (result, data) = try await Bridge.transfer(
                 adapter: adapter, drive: drive, imageToWrite: imageToWrite
             ) { output in
@@ -466,6 +474,33 @@ struct MainView: View {
                 }
             } else if writing {
                 log = "Wrote 683 blocks to drive \(drive)."
+                if verify, let imageToWrite {
+                    operationTitle = "Verifying disk…"
+                    blockMapMode = .read
+                    processedBlocks = 0
+                    operationProgress = 0
+                    do {
+                        let (verification, readback) = try await Bridge.transfer(adapter: adapter, drive: drive) { output in
+                            if let sectors = Bridge.processedDiskSectors(output) {
+                                processedBlocks = max(processedBlocks, D64.processedDataBlocks(afterSectors: sectors))
+                                updateProgress(Double(sectors) / Double(D64.blockCount))
+                            }
+                        }
+                        guard Bridge.fullDiskCopied(verification), readback == imageToWrite else {
+                            failed = true
+                            log = "Disk written, but verification failed. The readback did not match the image.\n" + verification.output
+                            return
+                        }
+                        log = "Wrote and verified all 683 blocks on drive \(drive)."
+                    } catch is CancellationError {
+                        log = "Disk written. Verification cancelled."
+                        return
+                    } catch {
+                        failed = true
+                        log = "Disk written, but verification failed: \(error.localizedDescription)"
+                        return
+                    }
+                }
                 await refreshDiskDirectory(adapter: adapter, drive: drive)
             }
         }
@@ -552,10 +587,10 @@ struct MainView: View {
                 HStack {
                     Text("\(selectedDiskFiles.count) selected")
                     Spacer()
-                    Button(allDiskFilesSelected ? "Clear selection" : "Select all files") {
-                        selectedDiskFiles = allDiskFilesSelected ? [] : copyableDiskIDs
-                    }
-                    .disabled(copyableDiskIDs.isEmpty || busy)
+                    Button("Select all files") { selectedDiskFiles = copyableDiskIDs }
+                        .disabled(copyableDiskIDs.isEmpty || allDiskFilesSelected || busy)
+                    Button("Clear All") { selectedDiskFiles.removeAll() }
+                        .disabled(selectedDiskFiles.isEmpty || busy)
                 }
                 HStack {
                     Text(mountedImage != nil ? "D64 image · Read only" : driveBlocks.map { "Floppy free: \($0 * D64.payloadBytes) bytes" }
@@ -732,7 +767,7 @@ struct MainView: View {
     }
 
     private func offerFiles(_ urls: [URL]) {
-        guard !urls.isEmpty, !urls.contains(where: isD64) else { return }
+        guard !urls.isEmpty, urls.allSatisfy(looseFiles.contains) else { return }
         pendingFiles = urls
     }
 
@@ -740,10 +775,9 @@ struct MainView: View {
         let panel = diskSavePanel(name: "disk.d64", folder: folder)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            let image = try D64.create(
-                name: url.deletingPathExtension().lastPathComponent,
-                files: urls.map { D64File(url: $0) }
-            )
+            let name = url.deletingPathExtension().lastPathComponent
+            let image = try urls.isEmpty ? D64.createEmpty(name: name)
+                : D64.create(name: name, files: urls.map { D64File(url: $0) })
             try image.write(to: url, options: .atomic)
             failed = false
             log = "Created \(url.lastPathComponent)."
@@ -770,7 +804,7 @@ struct MainView: View {
     }
 
     private func openComposer(_ urls: [URL]) {
-        let loose = urls.filter { !isD64($0) }
+        let loose = urls.filter(looseFiles.contains)
         guard urls.isEmpty || !loose.isEmpty else {
             log = "Select loose files to create a D64. Use Write disk to write an existing image."
             return
@@ -787,16 +821,14 @@ struct MainView: View {
                       pendingWrite == nil, pendingFiles == nil else { return }
                 let local = files.filter { urls.contains($0) && !isFolder($0) }
                 guard !local.isEmpty else { return }
-                selectedFiles = Set(local)
                 if local.count == 1, let first = local.first, isD64(first) {
                     if d64Drive == nil {
                         log = "Detect and select a compatible drive before writing a D64."
                     } else {
                         prepareDiskWrite(first)
                     }
-                } else if local.contains(where: isD64) {
-                    log = "Drag one D64 image or a selection of loose files."
-                } else {
+                } else if local.allSatisfy(looseFiles.contains) {
+                    selectedFiles = Set(local)
                     offerFiles(local)
                 }
             }
@@ -845,15 +877,7 @@ struct MainView: View {
         let currentAdapter = adapter
         startOperation("Formatting disk…", failureNote: "The floppy may have been partially formatted.", blockMap: .format) {
             clearDiskListing("Read the directory again after formatting.")
-            let result = try await Bridge.run(
-                adapter: currentAdapter, arguments: ["--progress", "--verify", "--status", String(drive), "\(name),\(id)"],
-                tool: "cbmformat", timeout: 180
-            ) { output in
-                if let tracks = Bridge.formattedTracks(output) {
-                    processedBlocks = max(processedBlocks, D64.processedDataBlocks(afterTracks: tracks))
-                    updateProgress(Double(tracks) / 35)
-                }
-            }
+            let result = try await runFormat(drive: drive, adapter: currentAdapter, name: name, id: id)
             if Bridge.driveCommandSucceeded(result), Bridge.formatProgress(result.output) == 1 {
                 processedBlocks = D64.dataBlocks
                 updateProgress(1)
@@ -862,6 +886,18 @@ struct MainView: View {
             } else {
                 failed = true
                 log = "Formatting did not complete.\n" + result.output
+            }
+        }
+    }
+
+    private func runFormat(drive: Int, adapter: String, name: String, id: String) async throws -> CommandResult {
+        try await Bridge.run(
+                adapter: adapter, arguments: ["--progress", "--verify", "--status", String(drive), "\(name),\(id)"],
+                tool: "cbmformat", timeout: 180
+        ) { output in
+            if let tracks = Bridge.formattedTracks(output) {
+                processedBlocks = max(processedBlocks, D64.processedDataBlocks(afterTracks: tracks))
+                updateProgress(Double(tracks) / 35)
             }
         }
     }
@@ -960,35 +996,40 @@ struct MainView: View {
                     }
                     .buttonStyle(.plain)
                 } else {
+                    let selectable = looseFiles.contains(url)
                     HStack(spacing: 8) {
-                        Button {
-                            guard !busy else { return }
-                            if selectedFiles.contains(url) { selectedFiles.remove(url) }
-                            else if isD64(url) { selectedFiles = [url] }
-                            else {
-                                selectedFiles = Set(selectedFiles.filter { !isD64($0) })
-                                selectedFiles.insert(url)
+                        if selectable {
+                            Button {
+                                if selectedFiles.contains(url) { selectedFiles.remove(url) }
+                                else { selectedFiles.insert(url) }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: selectedFiles.contains(url) ? "checkmark.square.fill" : "square")
+                                        .foregroundStyle(selectedFiles.contains(url) ? Color.accentColor : Color.secondary)
+                                        .frame(width: 16)
+                                    macFileLabel(url, icon: "doc")
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: selectedFiles.contains(url) ? "checkmark.square.fill" : "square")
-                                    .foregroundStyle(selectedFiles.contains(url) ? Color.accentColor : Color.secondary)
-                                    .frame(width: 16)
-                                macFileLabel(url, icon: isD64(url) ? "opticaldisc" : "doc")
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(selectedFiles.contains(url) ? .isSelected : [])
+                        } else {
+                            Color.clear.frame(width: 16, height: 1).accessibilityHidden(true)
+                            macFileLabel(url, icon: ["d64", "d71", "d81", "t64"].contains(url.pathExtension.lowercased())
+                                         ? "opticaldisc" : "doc")
+                            Spacer(minLength: 0)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(selectedFiles.contains(url) ? .isSelected : [])
-                        Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
-                            .padding(.horizontal, 4).contentShape(Rectangle())
-                            .help("Drag this file or the selected files")
-                            .onDrag {
-                                let urls = selectedFiles.contains(url) ? selectedLocalFiles : [url]
-                                let data = (try? JSONEncoder().encode(urls)) ?? Data()
-                                return NSItemProvider(item: data as NSData, typeIdentifier: UTType.json.identifier)
-                            }
+                        if selectable || isD64(url) {
+                            Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
+                                .padding(.horizontal, 4).contentShape(Rectangle())
+                                .help("Drag this file or the selected files")
+                                .onDrag {
+                                    let urls = selectedFiles.contains(url) ? selectedLocalFiles : [url]
+                                    let data = (try? JSONEncoder().encode(urls)) ?? Data()
+                                    return NSItemProvider(item: data as NSData, typeIdentifier: UTType.json.identifier)
+                                }
+                        }
                     }
                     .listRowBackground(selectedFiles.contains(url) ? Color.accentColor.opacity(0.13) : Color.clear)
                 }
@@ -998,25 +1039,21 @@ struct MainView: View {
                 HStack {
                     Text("\(selectedLocalFiles.count) selected")
                     Spacer()
-                    Button(selectedFiles == looseFiles ? "Clear selection" : "Select all files") {
-                        selectedFiles = selectedFiles == looseFiles ? [] : looseFiles
-                    }
-                    .disabled(looseFiles.isEmpty)
-                    .help("Select loose files in this folder. Choose disk images individually.")
+                    Button("Select all files") { selectedFiles = looseFiles }
+                        .disabled(looseFiles.isEmpty || selectedFiles == looseFiles)
+                    Button("Clear All") { selectedFiles.removeAll() }
+                        .disabled(selectedFiles.isEmpty)
                 }
                 HStack {
                     if selectedBlocks > 0 {
                         Text(capacitySummary)
+                            .font(.callout.bold())
                             .foregroundStyle(selectedBlocks > (driveBlocks ?? D64.dataBlocks) ? Color.red : Color.secondary)
                             .lineLimit(1)
                     }
                     Spacer()
-                    if selectedLocalFiles.count == 1, let image = selectedLocalFiles.first, isD64(image) {
-                        Button("Write D64…") { prepareDiskWrite(image) }.disabled(d64Drive == nil)
-                    } else {
-                        Button("Use selected files…") { offerFiles(selectedLocalFiles) }
-                            .disabled(!canUseLooseFiles || selectedBlocks > D64.dataBlocks || selectedLocalFiles.count > 144)
-                    }
+                    Button("Use selected files…") { offerFiles(selectedLocalFiles) }
+                        .disabled(!canUseLooseFiles || selectedBlocks > D64.dataBlocks || selectedLocalFiles.count > 144)
                 }
             }
             .font(.caption)
@@ -1047,7 +1084,8 @@ struct MainView: View {
         let remaining = available - selectedBlocks
         let target = driveBlocks == nil ? "D64" : "Floppy"
         let bytes = abs(remaining) * D64.payloadBytes
-        return remaining < 0 ? "\(target): \(bytes) bytes over" : "\(target): \(bytes) bytes left"
+        let used = selectedBlocks * D64.payloadBytes
+        return remaining < 0 ? "\(used) B · \(target): \(bytes) B over" : "\(used) B · \(target): \(bytes) B left"
     }
 
     private func isFolder(_ url: URL) -> Bool {
@@ -1070,7 +1108,7 @@ struct MainView: View {
                 return (entry, size)
             })
             if folder != url { selectedFiles.removeAll() }
-            else { selectedFiles.formIntersection(fileSizes.keys) }
+            else { selectedFiles.formIntersection(looseFiles) }
             folder = url
             folderError = nil
         } catch {
@@ -1147,7 +1185,23 @@ struct DriveArt: View {
     let active: Bool
     let failed: Bool
 
-    private var secondGeneration: Bool { model?.contains("1541-II") == true }
+    private var artwork: (name: String, ext: String, power: CGPoint, activity: CGPoint, led: CGSize) {
+        let label = model?.uppercased() ?? ""
+        if label.contains("1571") {
+            return ("1571-opencbm", "webp", CGPoint(x: 164, y: 318), CGPoint(x: 278, y: 318),
+                    CGSize(width: 80, height: 14))
+        }
+        if label.contains("1541C") || label.contains("1541-C") || label.contains("1541 C") {
+            return ("1541c-opencbm", "webp", CGPoint(x: 154, y: 520), CGPoint(x: 364, y: 520),
+                    CGSize(width: 39, height: 39))
+        }
+        if label.contains("1541-II") {
+            return ("1541-II", "webp", CGPoint(x: 144, y: 436), CGPoint(x: 144, y: 467),
+                    CGSize(width: 42, height: 13))
+        }
+        return ("1541", "png", CGPoint(x: 153, y: 519), CGPoint(x: 365, y: 519),
+                CGSize(width: 31, height: 31))
+    }
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 0.05, paused: !active && !failed)) { context in
@@ -1157,25 +1211,24 @@ struct DriveArt: View {
                 let h = 756 * scale
                 let lit = (active || failed) && Int(context.date.timeIntervalSinceReferenceDate * (failed ? 4 : 7)) % 2 == 0
                 ZStack {
-                    if let image = secondGeneration ? bundledArtwork("1541-II", extension: "webp")
-                        : bundledArtwork("1541", extension: "png") {
+                    if let image = bundledArtwork(artwork.name, extension: artwork.ext) {
                         Image(nsImage: image).resizable().frame(width: w, height: h)
                     }
                     indicator(color: .green, on: model != nil, scale: scale)
-                        .position(x: (secondGeneration ? 144 : 153) * scale, y: (secondGeneration ? 436 : 519) * scale)
+                        .position(x: artwork.power.x * scale, y: artwork.power.y * scale)
                     indicator(color: .red, on: lit, scale: scale)
-                        .position(x: (secondGeneration ? 144 : 365) * scale, y: (secondGeneration ? 467 : 519) * scale)
+                        .position(x: artwork.activity.x * scale, y: artwork.activity.y * scale)
                 }
                 .frame(width: w, height: h)
                 .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
             }
         }
-        .accessibilityLabel(secondGeneration ? "1541-II illustration" : "1541 illustration")
+        .accessibilityLabel("\(model ?? "1541") illustration")
     }
 
     private func indicator(color: Color, on: Bool, scale: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: (secondGeneration ? 4 : 17) * scale)
+        RoundedRectangle(cornerRadius: artwork.led.height * 0.45 * scale)
             .fill(on ? color.opacity(0.12) : .black.opacity(0.73))
-            .frame(width: (secondGeneration ? 42 : 31) * scale, height: (secondGeneration ? 13 : 31) * scale)
+            .frame(width: artwork.led.width * scale, height: artwork.led.height * scale)
     }
 }
