@@ -26,6 +26,8 @@ Selecione o adaptador USB, clique em **Detect** e escolha um drive. **Directory*
 
 Selecione os arquivos no painel **Mac files** ou arraste-os para **Commodore directory**. Ao selecionar um único D64, **Write D64…** abre a confirmação de sobrescrita. Ao selecionar arquivos soltos, escolha **Save as D64…** para salvar uma imagem no Mac ou **Copy to drive** para copiar os arquivos diretamente para o disquete. A cópia usa o tipo PRG, SEQ ou USR escolhido e preserva os bytes dos arquivos. Se um nome já existir no disquete, o drive informa o conflito e preserva o arquivo existente.
 
+No painel do Commodore, use as caixas de seleção e **Select all files** para marcar os arquivos que podem ser lidos. **Copy to Mac…** ou arrastar para **Mac files** copia a seleção para a pasta exibida no Mac. Quando todos os arquivos estão marcados, o aplicativo também oferece **Save whole disk as D64…**. Em caso de conflito no Mac, os arquivos novos recebem um sufixo numérico.
+
 **Tools → Format disk…** formata e verifica um disquete de 35 trilhas após a confirmação de apagamento. Use **Up** no painel **Mac files** para subir uma pasta. A barra de progresso acompanha o percentual informado pelo motor nas operações com imagens, as trilhas na formatação e os arquivos concluídos na cópia.
 
 É possível salvar um D64 mesmo sem drive conectado. Use **Tools → Review file types…** para alterar o tipo de um arquivo ou adicionar arquivos de outras pastas. Os nomes no Commodore têm até 16 caracteres. Se dois nomes coincidirem após a normalização, o aplicativo acrescenta sufixos para distingui-los. Uma imagem padrão comporta até 144 entradas de diretório e 664 blocos de dados.

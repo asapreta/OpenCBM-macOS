@@ -24,6 +24,8 @@ Choose the USB adapter, click **Detect**, and select a drive. **Directory** list
 
 Select files in **Mac files** or drag them to **Commodore directory**. One selected D64 offers **Write D64…** and opens the overwrite confirmation. A selection of loose files opens a destination prompt in the main window. Choose **Save as D64…** to save an image on the Mac or **Copy to drive** to add the files directly to the selected floppy. Copying uses the chosen PRG, SEQ or USR type and sends the original bytes. An existing name on the disk is reported by the drive instead of being overwritten.
 
+On the Commodore side, use the checkboxes and **Select all files** to select readable files. **Copy to Mac…** or dragging to **Mac files** copies them to the displayed Mac folder. For a full selection, the app also offers **Save whole disk as D64…**. Existing local files keep their names and receive no overwrite; incoming names receive a numeric suffix when needed.
+
 **Tools → Format disk…** formats and verifies a 35-track disk after an explicit erase confirmation. Use **Up** to open the parent folder in Mac files. The progress bar shows the percentage reported by the engine for disk images, tracks for formatting, and files completed for file copies.
 
 The destination prompt can save a D64 without a connected drive. Use **Tools → Review file types…** to change a file type or add files from other folders. Commodore filenames are limited to 16 characters and duplicate normalized names receive suffixes. A standard image can hold up to 144 directory entries and 664 data blocks.

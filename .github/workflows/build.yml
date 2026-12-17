@@ -43,7 +43,7 @@ jobs:
           path: build
       - name: Run bridge and D64 tests
         run: |
-          xcrun swiftc -swift-version 5 Sources/Bridge.swift Sources/D64.swift Tests/main.swift -o build/BridgeTests
+          xcrun swiftc -swift-version 5 Sources/Bridge.swift Sources/D64.swift Sources/CommodoreDirectory.swift Tests/main.swift -o build/BridgeTests
           build/BridgeTests
       - name: Compile and verify Universal 2
         env:
