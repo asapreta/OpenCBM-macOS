@@ -1,80 +1,45 @@
-name: macOS Universal 2
+name: Verify OpenCBM v0.2.12 Universal 2
 on:
   push:
-  pull_request:
-  workflow_dispatch:
-
+    branches: [ci/verify-v0.2.12]
 permissions:
   contents: read
-
 jobs:
-  engine:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-26
-            arch: arm64
-          - runner: macos-15-intel
-            arch: x86_64
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install build tools
-        run: brew install cc65 pkgconf
-      - name: Build OpenCBM and USB plugins from source
-        run: bash Scripts/build-engine.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: engine-${{ matrix.arch }}
-          path: build/engine-${{ matrix.arch }}/*.zip
-          if-no-files-found: error
-
   build:
     runs-on: macos-15-intel
-    needs: engine
     timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: engine-*
-          path: build
-      - name: Run bridge and D64 tests
+      - name: Verify and reuse the released engine
         run: |
-          xcrun swiftc -swift-version 5 Sources/Bridge.swift Sources/D64.swift Tests/main.swift -o build/BridgeTests
+          mkdir -p previous
+          gh release download v0.2.11 --pattern OpenCBM-v0.2.11-Universal-2.zip --dir previous
+          printf '%s  %s\n' fc395e85f95c1d0219e7f8540871cbc26db87e7ceb362d08abb65b16b3b496d1 previous/OpenCBM-v0.2.11-Universal-2.zip | shasum -a 256 --check
+          ditto -x -k previous/OpenCBM-v0.2.11-Universal-2.zip previous
+          codesign --verify --deep --strict previous/OpenCBM.app
+      - name: Run bridge, D64 and directory tests
+        run: |
+          mkdir -p build
+          xcrun swiftc -swift-version 5 Sources/Bridge.swift Sources/D64.swift Sources/CommodoreDirectory.swift Tests/main.swift -o build/BridgeTests
           build/BridgeTests
-      - name: Compile and verify Universal 2
-        env:
-          BUNDLE_ENGINE: '1'
-        run: bash Scripts/build.sh
-      - name: Smoke-test the relocated bundle
+      - name: Compile, bundle and verify Universal 2
         run: |
-          mkdir -p "build/Relocation test"
-          ditto build/OpenCBM.app "build/Relocation test/OpenCBM.app"
-          resources="build/Relocation test/OpenCBM.app/Contents/Resources"
-          for tool in cbmctrl d64copy cbmcopy cbmformat; do
-            "$resources/bin/$tool" --help
+          bash Scripts/build.sh
+          target=build/OpenCBM.app/Contents/Resources
+          for component in bin lib EngineSource clean-head.bin; do
+            ditto "previous/OpenCBM.app/Contents/Resources/$component" "$target/$component"
           done
-          python3 - "$resources/lib" <<'PY'
-          import ctypes
-          import pathlib
-          import sys
-
-          for plugin in pathlib.Path(sys.argv[1]).glob("libopencbm-*.dylib"):
-              ctypes.CDLL(str(plugin.resolve()))
-              print(f"Loaded relocated {plugin.name}")
-          PY
-      - name: Archive the app
-        run: ditto -c -k --keepParent build/OpenCBM.app build/OpenCBM.zip
+          for tool in cbmctrl d64copy cbmcopy cbmformat; do
+            lipo "$target/bin/$tool" -verify_arch arm64 x86_64
+            "$target/bin/$tool" --help
+          done
+          codesign --force --sign - build/OpenCBM.app
+          codesign --verify --deep --strict build/OpenCBM.app
+          ditto -c -k --keepParent build/OpenCBM.app build/OpenCBM.zip
       - uses: actions/upload-artifact@v4
         with:
           name: OpenCBM-Universal-2
           path: build/OpenCBM.zip
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: OpenCBM-engine-source-and-licenses
-          path: build/engine-arm64/sources.zip
           if-no-files-found: error

@@ -9,6 +9,13 @@ struct Drive: Identifiable, Equatable {
 struct CommandResult {
     let status: Int32
     let output: String
+    let rawOutput: Data
+
+    init(status: Int32, output: String, rawOutput: Data? = nil) {
+        self.status = status
+        self.output = output
+        self.rawOutput = rawOutput ?? Data(output.utf8)
+    }
 }
 
 enum BridgeError: LocalizedError {
@@ -91,6 +98,16 @@ enum Bridge {
             return code == 0
         }
         return false
+    }
+
+    static func readDirectory(adapter: String, drive: Int) async throws -> CommandResult {
+        try await run(adapter: adapter, arguments: ["--raw", "dir", String(drive)])
+    }
+
+    static func readFile(named name: String, adapter: String, drive: Int, output: URL) async throws -> CommandResult {
+        try await run(adapter: adapter,
+                      arguments: ["--read", "--no-progress", "--output=\(output.path)", "--", String(drive), name],
+                      tool: "cbmcopy", timeout: 300)
     }
 
     static func copyFile(_ file: D64.PreparedFile, adapter: String, drive: Int) async throws -> CommandResult {
@@ -296,7 +313,7 @@ enum Bridge {
             }
             process.waitUntilExit()
             let data = try Data(contentsOf: outputURL)
-            return CommandResult(status: process.terminationStatus, output: String(decoding: data, as: UTF8.self))
+            return CommandResult(status: process.terminationStatus, output: String(decoding: data, as: UTF8.self), rawOutput: data)
         }
         return try await withTaskCancellationHandler {
             try await worker.value
