@@ -701,6 +701,8 @@ struct MainView: View {
                 try Task.checkCancellation()
                 operationTitle = "Copying to Mac \(index + 1) of \(files.count)…"
                 if let image {
+                    await Task.yield()
+                    try Task.checkCancellation()
                     try image.contents(of: entry).write(to: payload)
                 } else if let drive, let name = entry.readArgument {
                     let result = try await Bridge.readFile(named: name, adapter: currentAdapter,

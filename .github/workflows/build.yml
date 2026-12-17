@@ -19,11 +19,13 @@ jobs:
           printf '%s  %s\n' fc395e85f95c1d0219e7f8540871cbc26db87e7ceb362d08abb65b16b3b496d1 previous/OpenCBM-v0.2.11-Universal-2.zip | shasum -a 256 --check
           ditto -x -k previous/OpenCBM-v0.2.11-Universal-2.zip previous
           codesign --verify --deep --strict previous/OpenCBM.app
-      - name: Run bridge, D64 and directory tests
+      - name: Compile bridge, D64 and directory tests
         run: |
           mkdir -p build
           xcrun swiftc -swift-version 5 Sources/Bridge.swift Sources/D64.swift Sources/CommodoreDirectory.swift Tests/main.swift -o build/BridgeTests
-          build/BridgeTests
+      - name: Execute bridge, D64 and directory tests
+        timeout-minutes: 2
+        run: build/BridgeTests
       - name: Compile, bundle and verify Universal 2
         run: |
           bash Scripts/build.sh

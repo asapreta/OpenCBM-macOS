@@ -127,6 +127,7 @@ enum D64 {
         private let tracks: Int
         private let sectorCount: Int
         private let fileStarts: [UUID: Link]
+        private let directoryOffsets: Set<Int>
         let listing: CommodoreDirectory
 
         init(url: URL) throws {
@@ -134,10 +135,13 @@ enum D64 {
         }
 
         init(data: Data) throws {
-            guard let tracks = [35, 40, 42].first(where: { trackCount in
-                let sectors = D64.blockCount + (trackCount - 35) * 17
-                return data.count == sectors * 256 || data.count == sectors * 257
-            }) else { throw D64Error.invalidBrowserImage }
+            let tracks: Int
+            switch data.count {
+            case 174_848, 175_531: tracks = 35
+            case 196_608, 197_376: tracks = 40
+            case 205_312, 206_114: tracks = 42
+            default: throw D64Error.invalidBrowserImage
+            }
             let sectorCount = D64.blockCount + (tracks - 35) * 17
             let bam = Sector(track: 18, number: 0).offset
             var visited: Set<Int> = [bam]
@@ -174,6 +178,7 @@ enum D64 {
             self.tracks = tracks
             self.sectorCount = sectorCount
             self.fileStarts = fileStarts
+            directoryOffsets = visited
             listing = CommodoreDirectory(heading: "\(title)  \(diskID)", entries: entries)
         }
 
@@ -185,7 +190,7 @@ enum D64 {
             guard var link = fileStarts[entry.id], link.track != 0 else {
                 throw D64Error.invalidChain(entry.name)
             }
-            var visited: Set<Int> = [Sector(track: 18, number: 0).offset]
+            var visited = directoryOffsets
             var contents = Data()
             while link.track != 0 {
                 guard let offset = Self.offset(link, tracks: tracks),

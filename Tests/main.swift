@@ -94,6 +94,27 @@ func testDiskImages() throws {
     let emptyBlock = firstBlock + 10 * 256
     precondition(Array(data[emptyBlock..<(emptyBlock + 2)]) == [0, 1])
 
+    try testImageBrowsing(data, files: files, firstBlock: firstBlock, directory: directory)
+
+    let full = scratch.appendingPathComponent("full.seq")
+    try Data(repeating: 33, count: 664 * 254).write(to: full)
+    let filled = try D64.create(name: "FULL", files: [D64File(url: full)])
+    precondition(Array(filled[(directory + 30)..<(directory + 32)]) == [0x98, 0x02])
+    do {
+        _ = try D64.create(name: "FULL", files: [D64File(url: full), files[0]])
+        fatalError("Expected disk-full error")
+    } catch D64Error.diskFull {}
+
+    var mapped = data + Data(repeating: 1, count: 683)
+    let unmapped = try D64.diskPayload(mapped)
+    precondition(unmapped == data)
+    mapped[mapped.count - 1] = 2
+    do {
+        _ = try D64.diskPayload(mapped)
+        fatalError("Expected sector error")
+    } catch D64Error.sectorErrors {}
+}
+func testImageBrowsing(_ data: Data, files: [D64File], firstBlock: Int, directory: Int) throws {
     let image = try D64.Image(data: data)
     precondition(image.listing.heading == "KABUL SPY  00 2A")
     precondition(image.listing.entries.count == files.count)
@@ -129,24 +150,6 @@ func testDiskImages() throws {
     do {
         _ = try mappedImage.contents(of: mappedImage.listing.entries[0])
         fatalError("Expected sector map error")
-    } catch D64Error.sectorErrors {}
-
-    let full = scratch.appendingPathComponent("full.seq")
-    try Data(repeating: 33, count: 664 * 254).write(to: full)
-    let filled = try D64.create(name: "FULL", files: [D64File(url: full)])
-    precondition(Array(filled[(directory + 30)..<(directory + 32)]) == [0x98, 0x02])
-    do {
-        _ = try D64.create(name: "FULL", files: [D64File(url: full), files[0]])
-        fatalError("Expected disk-full error")
-    } catch D64Error.diskFull {}
-
-    var mapped = data + Data(repeating: 1, count: 683)
-    let unmapped = try D64.diskPayload(mapped)
-    precondition(unmapped == data)
-    mapped[mapped.count - 1] = 2
-    do {
-        _ = try D64.diskPayload(mapped)
-        fatalError("Expected sector error")
     } catch D64Error.sectorErrors {}
 }
 try testDiskImages()
