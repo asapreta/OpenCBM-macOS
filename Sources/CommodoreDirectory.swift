@@ -20,6 +20,12 @@ struct CommodoreDirectory {
     let heading: String?
     let entries: [Entry]
 
+    init(heading: String, entries: [Entry]) {
+        self.heading = heading
+        self.entries = entries
+        text = heading
+    }
+
     init(raw: Data) {
         text = raw.split(separator: 10).map { Self.display($0) }.joined(separator: "\n")
         var heading: String?
@@ -52,7 +58,7 @@ struct CommodoreDirectory {
         entry.readArgument != nil && entries.filter { $0.petName == entry.petName }.count == 1
     }
 
-    private static func display(_ bytes: some Sequence<UInt8>) -> String {
+    static func display(_ bytes: some Sequence<UInt8>) -> String {
         String(decoding: bytes.map { byte in
             switch byte {
             case 0xc1...0xda: return byte - 0x80

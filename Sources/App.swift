@@ -54,6 +54,7 @@ struct MainView: View {
     @State private var operation: Task<Void, Never>?
     @State private var confirmsReset = false
     @State private var directory = "No directory loaded."
+    @State private var mountedImage: MountedImage?
     @State private var diskListing: CommodoreDirectory?
     @State private var selectedDiskFiles = Set<UUID>()
     @State private var wantsDiskExport = false
@@ -70,6 +71,11 @@ struct MainView: View {
     @State private var selectedFiles = Set<URL>()
     @State private var composer: [D64File]?
     @State private var pendingWrite: DiskWrite?
+
+    private struct MountedImage {
+        let url: URL
+        let image: D64.Image
+    }
 
     private struct DiskWrite {
         let name: String
@@ -272,7 +278,7 @@ struct MainView: View {
                     .frame(width: 9, height: 9)
                 Text(failed ? "Operation failed" : (drives.isEmpty ? "No drive detected" : "Drive detected"))
                 Spacer()
-                Text("0.2.12 development").foregroundStyle(.secondary)
+                Text("0.2.13 development").foregroundStyle(.secondary)
             }
             Text(adapter == "xu1541" ? "USB • XU1541" : "USB • XUM1541 / ZoomFloppy")
                 .foregroundStyle(.secondary)
@@ -345,6 +351,7 @@ struct MainView: View {
                 .accessibilityHidden(true)
                 .overlay {
                     ToolsMenuButton(entries: [
+                        .item("Load .D64 Image…") { loadD64Image() },
                         .item("Use selected files…", enabled: canUseLooseFiles) { offerFiles(selectedLocalFiles) },
                         .item("Review file types…", enabled: canUseLooseFiles) { openComposer(selectedLocalFiles) },
                         .separator,
@@ -464,16 +471,64 @@ struct MainView: View {
         }
     }
 
+    private var activeDiskListing: CommodoreDirectory? {
+        mountedImage?.image.listing ?? diskListing
+    }
+
+    private var commodoreSourceBar: some View {
+        HStack {
+            Text(mountedImage?.url.lastPathComponent ?? "Drag Mac files here")
+                .font(.caption).foregroundStyle(.secondary)
+                .lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 4)
+            if mountedImage != nil {
+                Button(action: closeD64Image) {
+                    Image(systemName: "eject")
+                }
+                .help("Close image and return to the physical drive")
+                .accessibilityLabel("Close D64 image")
+            }
+            Button("Load .D64 Image…", action: loadD64Image)
+        }
+        .disabled(busy)
+        .controlSize(.small)
+        .padding(.trailing, 17)
+        .frame(height: panelSubtitleHeight)
+    }
+
+    private func loadD64Image() {
+        guard !busy else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [d64Type]
+        panel.directoryURL = mountedImage?.url.deletingLastPathComponent() ?? folder
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let image = try D64.Image(url: url)
+            mountedImage = MountedImage(url: url, image: image)
+            selectedDiskFiles.removeAll()
+            failed = false
+            log = "Loaded \(url.lastPathComponent)."
+        } catch {
+            failed = true
+            log = "Could not load \(url.lastPathComponent): \(error.localizedDescription)"
+        }
+    }
+
+    private func closeD64Image() {
+        mountedImage = nil
+        selectedDiskFiles.removeAll()
+    }
+
     private var commodoreFiles: some View {
         VStack(alignment: .leading, spacing: panelSpacing) {
             Label("Commodore directory", systemImage: "externaldrive").frame(height: panelHeaderHeight)
-            Text("Drag Mac files here").font(.caption).foregroundStyle(.secondary).frame(height: panelSubtitleHeight)
+            commodoreSourceBar
             Group {
                 if showDiskMosaic, let blockMapMode {
                     DiskBlockMap(mode: blockMapMode, processed: processedBlocks)
                         .padding(7)
-                } else if let diskListing, !diskListing.entries.isEmpty {
-                    commodoreDirectoryList(diskListing)
+                } else if let listing = activeDiskListing, mountedImage != nil || !listing.entries.isEmpty {
+                    commodoreDirectoryList(listing)
                 } else {
                     ScrollView {
                         Text(directory).font(.system(.body, design: .monospaced))
@@ -487,7 +542,7 @@ struct MainView: View {
             .background(commodoreScreen)
             .cornerRadius(6)
             .overlay {
-                if dropTargeted && !busy {
+                if dropTargeted && !busy && mountedImage == nil {
                     RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 2)
                         .allowsHitTesting(false)
                 }
@@ -503,7 +558,7 @@ struct MainView: View {
                     .disabled(copyableDiskIDs.isEmpty || busy)
                 }
                 HStack {
-                    Text(driveBlocks.map { "Floppy free: \($0 * D64.payloadBytes) bytes" }
+                    Text(mountedImage != nil ? "D64 image · Read only" : driveBlocks.map { "Floppy free: \($0 * D64.payloadBytes) bytes" }
                          ?? (d64Drive == nil ? "No compatible drive selected" : "Read Directory for free space"))
                         .foregroundStyle(.secondary).lineLimit(1)
                     Spacer()
@@ -531,6 +586,9 @@ struct MainView: View {
     }
 
     private var copyableDiskIDs: Set<UUID> {
+        if let image = mountedImage?.image {
+            return Set(image.listing.entries.filter(image.canCopy).map(\.id))
+        }
         guard d64Drive != nil, let diskListing else { return [] }
         return Set(diskListing.entries.filter { diskListing.canCopy($0) }.map(\.id))
     }
@@ -602,7 +660,7 @@ struct MainView: View {
     private func offerDiskFiles(_ ids: Set<UUID>) {
         guard !busy, !ids.isEmpty, ids.isSubset(of: copyableDiskIDs) else { return }
         selectedDiskFiles = ids
-        if allDiskFilesSelected, ids.count == diskListing?.entries.count {
+        if mountedImage == nil, allDiskFilesSelected, ids.count == diskListing?.entries.count {
             wantsDiskExport = true
         } else {
             copyDiskFilesToMac()
@@ -610,20 +668,25 @@ struct MainView: View {
     }
 
     private func copyDiskFilesToMac() {
-        guard let drive = d64Drive, let listing = diskListing else { return }
-        let files = listing.entries.filter { selectedDiskFiles.contains($0.id) && listing.canCopy($0) }
+        let image = mountedImage?.image
+        let drive = d64Drive
+        guard let listing = activeDiskListing, image != nil || drive != nil else { return }
+        let ids = selectedDiskFiles.intersection(copyableDiskIDs)
+        let files = listing.entries.filter { ids.contains($0.id) }
         guard !files.isEmpty else { return }
         let destination = folder
         let currentAdapter = adapter
         startOperation("Copying to Mac…", initialProgress: 0,
                        failureNote: "Files already copied remain in the Mac folder.") {
-            let current = try await Bridge.readDirectory(adapter: currentAdapter, drive: drive.id)
-            let currentListing = CommodoreDirectory(raw: current.rawOutput)
-            guard Bridge.driveCommandSucceeded(current), currentListing.text == listing.text else {
-                clearDiskListing("Read Directory again before copying files.")
-                failed = true
-                log = "The floppy directory changed or could not be read."
-                return
+            if image == nil, let drive {
+                let current = try await Bridge.readDirectory(adapter: currentAdapter, drive: drive.id)
+                let currentListing = CommodoreDirectory(raw: current.rawOutput)
+                guard Bridge.driveCommandSucceeded(current), currentListing.text == listing.text else {
+                    clearDiskListing("Read Directory again before copying files.")
+                    failed = true
+                    log = "The floppy directory changed or could not be read."
+                    return
+                }
             }
             let manager = FileManager.default
             let staging = destination.appendingPathComponent(".opencbm-\(UUID().uuidString)", isDirectory: true)
@@ -636,15 +699,19 @@ struct MainView: View {
             let payload = staging.appendingPathComponent("file")
             for (index, entry) in files.enumerated() {
                 try Task.checkCancellation()
-                guard let name = entry.readArgument else { continue }
                 operationTitle = "Copying to Mac \(index + 1) of \(files.count)…"
-                let result = try await Bridge.readFile(named: name, adapter: currentAdapter, drive: drive.id, output: payload)
-                guard Bridge.driveCommandSucceeded(result),
-                      !result.output.contains("[Warning]"), !result.output.contains("[Fatal]"),
-                      manager.fileExists(atPath: payload.path) else {
-                    failed = true
-                    log = "Copied \(index) of \(files.count) files. \(entry.name) failed.\n" + result.output
-                    return
+                if let image {
+                    try image.contents(of: entry).write(to: payload)
+                } else if let drive, let name = entry.readArgument {
+                    let result = try await Bridge.readFile(named: name, adapter: currentAdapter,
+                                                           drive: drive.id, output: payload)
+                    guard Bridge.driveCommandSucceeded(result),
+                          !result.output.contains("[Warning]"), !result.output.contains("[Fatal]"),
+                          manager.fileExists(atPath: payload.path) else {
+                        failed = true
+                        log = "Copied \(index) of \(files.count) files. \(entry.name) failed.\n" + result.output
+                        return
+                    }
                 }
 
                 let preferred = destination.appendingPathComponent(entry.macName)
@@ -710,11 +777,11 @@ struct MainView: View {
     }
 
     private func acceptDrop(_ providers: [NSItemProvider]) -> Bool {
-        guard !busy, let provider = providers.first else { return false }
+        guard !busy, mountedImage == nil, let provider = providers.first else { return false }
         _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.json.identifier) { data, _ in
             guard let data, let urls = try? JSONDecoder().decode([URL].self, from: data) else { return }
             Task { @MainActor in
-                guard !busy, composer == nil, !showsFormat, !showsCleaning,
+                guard !busy, mountedImage == nil, composer == nil, !showsFormat, !showsCleaning,
                       pendingWrite == nil, pendingFiles == nil else { return }
                 let local = files.filter { urls.contains($0) && !isFolder($0) }
                 guard !local.isEmpty else { return }
@@ -816,17 +883,18 @@ struct MainView: View {
     private func clearDiskListing(_ message: String) {
         directory = message
         diskListing = nil
-        selectedDiskFiles.removeAll()
+        if mountedImage == nil { selectedDiskFiles.removeAll() }
     }
 
     private func showDiskListing(_ result: CommandResult) {
         let listing = CommodoreDirectory(raw: result.rawOutput)
         directory = listing.text
         diskListing = listing
-        selectedDiskFiles.removeAll()
+        if mountedImage == nil { selectedDiskFiles.removeAll() }
     }
 
     private func loadDirectory() {
+        closeD64Image()
         let drive = selected
         let currentAdapter = adapter
         startOperation("Reading directory…") {

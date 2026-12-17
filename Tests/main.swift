@@ -94,6 +94,43 @@ func testDiskImages() throws {
     let emptyBlock = firstBlock + 10 * 256
     precondition(Array(data[emptyBlock..<(emptyBlock + 2)]) == [0, 1])
 
+    let image = try D64.Image(data: data)
+    precondition(image.listing.heading == "KABUL SPY  00 2A")
+    precondition(image.listing.entries.count == files.count)
+    for (entry, file) in zip(image.listing.entries, files) {
+        precondition(image.canCopy(entry))
+        let extracted = try image.contents(of: entry)
+        let expected = try Data(contentsOf: file.url)
+        precondition(extracted == expected)
+    }
+
+    let extended = try D64.Image(data: data + Data(repeating: 0, count: 7 * 17 * 256))
+    precondition(extended.listing.entries.count == files.count)
+
+    var cyclic = data
+    cyclic[firstBlock] = 17
+    cyclic[firstBlock + 1] = 0
+    let damaged = try D64.Image(data: cyclic)
+    do {
+        _ = try damaged.contents(of: damaged.listing.entries[0])
+        fatalError("Expected cyclic chain error")
+    } catch D64Error.invalidChain(_) {}
+
+    var directoryLoop = data
+    directoryLoop[directory + 1] = 1
+    do {
+        _ = try D64.Image(data: directoryLoop)
+        fatalError("Expected cyclic directory error")
+    } catch D64Error.invalidDirectory {}
+
+    var errorMap = data + Data(repeating: 1, count: 683)
+    errorMap[data.count + firstBlock / 256] = 5
+    let mappedImage = try D64.Image(data: errorMap)
+    do {
+        _ = try mappedImage.contents(of: mappedImage.listing.entries[0])
+        fatalError("Expected sector map error")
+    } catch D64Error.sectorErrors {}
+
     let full = scratch.appendingPathComponent("full.seq")
     try Data(repeating: 33, count: 664 * 254).write(to: full)
     let filled = try D64.create(name: "FULL", files: [D64File(url: full)])
