@@ -327,7 +327,7 @@ struct MainView: View {
             Button { execute(["detect"], detection: true) } label: {
                 toolbarLabel("Detect", icon: "arrow.clockwise", sideKeyHeight: sideKeyHeight)
             }
-            Button(action: loadDirectory) label: {
+            Button(action: loadDirectory) {
                 toolbarLabel("Directory", icon: "list.bullet", sideKeyHeight: sideKeyHeight)
             }
             .disabled(drives.isEmpty)
