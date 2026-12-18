@@ -31,7 +31,7 @@ struct D64File: Identifiable {
 
 enum D64Error: LocalizedError {
     case emptySelection, tooManyFiles, diskFull, invalidFile(String), invalidPRG(String)
-    case invalidImage, sectorErrors
+    case invalidImage, invalidBrowserImage, sectorErrors, invalidDirectory, invalidChain(String)
 
     var errorDescription: String? {
         switch self {
@@ -41,12 +41,28 @@ enum D64Error: LocalizedError {
         case .invalidFile(let name): return "\(name) is not a regular file."
         case .invalidPRG(let name): return "\(name) is too short to contain a PRG load address."
         case .invalidImage: return "Select a standard 35-track D64 (174,848 bytes, or 175,531 with an error map)."
+        case .invalidBrowserImage: return "Select a 35-, 40- or 42-track D64 image."
+        case .invalidDirectory: return "The D64 directory is damaged."
+        case .invalidChain(let name): return "The sector chain for \(name) is damaged."
         case .sectorErrors: return "The D64 contains sector errors."
         }
     }
 }
 
 enum D64 {
+    private static let looseExtensions: Set<String> = [
+        "crt", "bin", "prg", "seq", "usr", "rel", "p00", "s00", "r00", "u00", "cvt",
+        "lnx", "arc", "ark", "sda", "lha", "lzh", "sfx", "zip", "gz", "7z", "tar", "txt",
+        "sid", "psid", "rsid", "kla", "koa", "koala", "art", "ocp", "fli", "bfl", "hbm",
+        "pic", "cgx", "pet", "vsf", "m3u", "d6z", "g6z"
+    ]
+
+    static func allowsLooseSelection(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        if looseExtensions.contains(ext) { return true }
+        return ext.isEmpty && url.lastPathComponent.range(of: #"^[1-6]!{1,2}.+$"#, options: .regularExpression) != nil
+    }
+
     static let payloadBytes = 254
     static let dataBlocks = 664
 
@@ -109,6 +125,119 @@ enum D64 {
         }
     }
 
+    struct Image {
+        private struct Link {
+            let track: Int
+            let sector: Int
+
+            init(_ data: Data, at offset: Int) {
+                track = Int(data[offset])
+                sector = Int(data[offset + 1])
+            }
+        }
+
+        private let data: Data
+        private let tracks: Int
+        private let sectorCount: Int
+        private let fileStarts: [UUID: Link]
+        private let directoryOffsets: Set<Int>
+        let listing: CommodoreDirectory
+
+        init(url: URL) throws {
+            try self.init(data: D64.readFile(url, limit: 802 * 257 + 1))
+        }
+
+        init(data: Data) throws {
+            let tracks: Int
+            switch data.count {
+            case 174_848, 175_531: tracks = 35
+            case 196_608, 197_376: tracks = 40
+            case 205_312, 206_114: tracks = 42
+            default: throw D64Error.invalidBrowserImage
+            }
+            let sectorCount = D64.blockCount + (tracks - 35) * 17
+            let bam = Sector(track: 18, number: 0).offset
+            var visited: Set<Int> = [bam]
+            try Self.checkError(data, offset: bam, sectorCount: sectorCount)
+            let title = Self.displayName(data[(bam + 0x90)..<(bam + 0xA0)])
+            let diskID = CommodoreDirectory.display(data[(bam + 0xA2)..<(bam + 0xA7)])
+            var entries: [CommodoreDirectory.Entry] = []
+            var fileStarts: [UUID: Link] = [:]
+            var link = Link(data, at: bam)
+            while link.track != 0 {
+                guard let offset = Self.offset(link, tracks: tracks),
+                      visited.insert(offset).inserted else { throw D64Error.invalidDirectory }
+                try Self.checkError(data, offset: offset, sectorCount: sectorCount)
+                for slot in 0..<8 {
+                    let index = offset + 2 + slot * 32
+                    let type = data[index]
+                    let kinds = ["DEL", "SEQ", "PRG", "USR", "REL"]
+                    let kind = Int(type & 0x0f)
+                    guard type != 0, kinds.indices.contains(kind) else { continue }
+                    let nameBytes = Array(data[(index + 3)..<(index + 19)])
+                    let entry = CommodoreDirectory.Entry(
+                        name: Self.displayName(nameBytes), petName: nameBytes,
+                        readArgument: nil, kind: kinds[kind],
+                        blocks: Int(data[index + 28]) + Int(data[index + 29]) * 256
+                    )
+                    entries.append(entry)
+                    if type & 0x80 != 0, (1...3).contains(kind) {
+                        fileStarts[entry.id] = Link(data, at: index + 1)
+                    }
+                }
+                link = Link(data, at: offset)
+            }
+            self.data = data
+            self.tracks = tracks
+            self.sectorCount = sectorCount
+            self.fileStarts = fileStarts
+            directoryOffsets = visited
+            listing = CommodoreDirectory(heading: "\(title)  \(diskID)", entries: entries)
+        }
+
+        func canCopy(_ entry: CommodoreDirectory.Entry) -> Bool {
+            fileStarts[entry.id] != nil
+        }
+
+        func contents(of entry: CommodoreDirectory.Entry) throws -> Data {
+            guard var link = fileStarts[entry.id], link.track != 0 else {
+                throw D64Error.invalidChain(entry.name)
+            }
+            var visited = directoryOffsets
+            var contents = Data()
+            while link.track != 0 {
+                guard let offset = Self.offset(link, tracks: tracks),
+                      visited.insert(offset).inserted else { throw D64Error.invalidChain(entry.name) }
+                try Self.checkError(data, offset: offset, sectorCount: sectorCount)
+                link = Link(data, at: offset)
+                let count = link.track == 0 ? link.sector - 1 : D64.payloadBytes
+                guard count >= 0 else { throw D64Error.invalidChain(entry.name) }
+                contents.append(contentsOf: data[(offset + 2)..<(offset + 2 + count)])
+            }
+            return contents
+        }
+
+        private static func offset(_ link: Link, tracks: Int) -> Int? {
+            guard (1...tracks).contains(link.track) else { return nil }
+            let sectors = link.track <= 35 ? D64.sectorsPerTrack[link.track] : 17
+            guard link.sector < sectors else { return nil }
+            return link.track <= 35
+                ? Sector(track: link.track, number: link.sector).offset
+                : (D64.blockCount + (link.track - 36) * 17 + link.sector) * 256
+        }
+
+        private static func checkError(_ data: Data, offset: Int, sectorCount: Int) throws {
+            let mapStart = sectorCount * 256
+            if data.count > mapStart, data[mapStart + offset / 256] != 1 {
+                throw D64Error.sectorErrors
+            }
+        }
+
+        private static func displayName(_ bytes: some Sequence<UInt8>) -> String {
+            CommodoreDirectory.display(bytes).trimmingCharacters(in: .whitespaces)
+        }
+    }
+
     struct PreparedFile {
         let name: String
         let kind: D64File.Kind
@@ -143,7 +272,14 @@ enum D64 {
     }
 
     static func create(name: String, files: [D64File]) throws -> Data {
-        let prepared = try prepare(files)
+        try create(name: name, prepared: prepare(files))
+    }
+
+    static func createEmpty(name: String) throws -> Data {
+        try create(name: name, prepared: [])
+    }
+
+    private static func create(name: String, prepared: [PreparedFile]) throws -> Data {
         var image = [UInt8](repeating: 0, count: imageSize)
         let bamOffset = Sector(track: 18, number: 0).offset
         for track in 1...35 {
@@ -169,7 +305,7 @@ enum D64 {
         image.replaceSubrange((bamOffset + 0xA0)..<(bamOffset + 0xAB),
                               with: [0xA0, 0xA0, 0x30, 0x30, 0xA0, 0x32, 0x41, 0xA0, 0xA0, 0xA0, 0xA0])
 
-        let directoryCount = (files.count + 7) / 8
+        let directoryCount = max(1, (prepared.count + 7) / 8)
         for number in 1...directoryCount {
             let sector = Sector(track: 18, number: number)
             allocate(sector)

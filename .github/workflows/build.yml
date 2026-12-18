@@ -67,11 +67,17 @@ jobs:
               print(f"Loaded relocated {plugin.name}")
           PY
       - name: Archive the app
-        run: ditto -c -k --keepParent build/OpenCBM.app build/OpenCBM.zip
+        run: |
+          icon=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' build/OpenCBM.app/Contents/Info.plist)
+          test -s "build/OpenCBM.app/Contents/Resources/$icon.icns"
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/OpenCBM.app/Contents/Info.plist)
+          archive="OpenCBM-v$version-Universal-2"
+          ditto -c -k --keepParent build/OpenCBM.app "build/$archive.zip"
+          echo "ARCHIVE_NAME=$archive" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenCBM-Universal-2
-          path: build/OpenCBM.zip
+          name: ${{ env.ARCHIVE_NAME }}
+          path: build/${{ env.ARCHIVE_NAME }}.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:

@@ -11,7 +11,22 @@ for arch in arm64 x86_64; do
     -parse-as-library Sources/*.swift -o "build/OpenCBM-$arch"
 done
 lipo -create build/OpenCBM-arm64 build/OpenCBM-x86_64 -output "$app/Contents/MacOS/OpenCBM"
-cp Resources/1541.png Resources/*.webp "$resources/"
+iconset=$(mktemp -d "${TMPDIR:-/tmp}/opencbm-icon.XXXXXXXX")
+trap 'rm -rf "$iconset"' EXIT
+mkdir "$iconset/AppIcon.iconset"
+for size in 16 32 128 256 512; do
+  for scale in 1 2; do
+    pixels=$((size * scale))
+    suffix=
+    if [[ "$scale" == 2 ]]; then suffix=@2x; fi
+    sips -s format png -z "$pixels" "$pixels" Resources/AppIcon.webp \
+      --out "$iconset/AppIcon.iconset/icon_${size}x${size}${suffix}.png" >/dev/null
+  done
+done
+iconutil -c icns "$iconset/AppIcon.iconset" -o "$resources/AppIcon.icns"
+for artwork in Resources/1541.png Resources/*.webp; do
+  if [[ "$artwork" != Resources/AppIcon.webp ]]; then cp "$artwork" "$resources/"; fi
+done
 cp Resources/Info.plist "$app/Contents/"
 
 if [[ "${BUNDLE_ENGINE:-0}" == 1 ]]; then

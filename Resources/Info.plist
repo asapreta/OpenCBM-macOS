@@ -6,14 +6,16 @@
 	<string>OpenCBM</string>
 	<key>CFBundleIdentifier</key>
 	<string>org.opencbm.macos.prototype</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleName</key>
 	<string>OpenCBM</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.2.12</string>
+	<string>0.2.15</string>
 	<key>CFBundleVersion</key>
-	<string>14</string>
+	<string>16</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
 	<key>UTExportedTypeDeclarations</key>
